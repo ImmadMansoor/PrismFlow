@@ -46,6 +46,10 @@ public sealed class PrismFlowApp : ApplicationContext {
     static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")]
     static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")]
@@ -57,6 +61,7 @@ public sealed class PrismFlowApp : ApplicationContext {
     [DllImport("user32.dll")]
     static extern bool DestroyIcon(IntPtr handle);
 
+    const string AppWindowTitle = "PrismFlow \u00B7 Lighting studio";
     const int SW_RESTORE = 9;
     const uint WM_CLOSE = 0x0010;
 
@@ -188,13 +193,25 @@ public sealed class PrismFlowApp : ApplicationContext {
         }
     }
 
+    static string FindNodeExecutable() {
+        string[] candidates = new[] {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs\\node.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs\\node.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs\\nodejs\\node.exe")
+        };
+        foreach (string c in candidates) {
+            if (File.Exists(c)) return c;
+        }
+        return "node";
+    }
+
     void StartDaemon() {
         string serverPath = Path.Combine(rootDir, "server.js");
         if (!File.Exists(serverPath)) {
             throw new FileNotFoundException("server.js not found in " + rootDir);
         }
         var psi = new ProcessStartInfo {
-            FileName = "node",
+            FileName = FindNodeExecutable(),
             Arguments = "\"" + serverPath + "\"",
             WorkingDirectory = rootDir,
             UseShellExecute = false,
@@ -230,24 +247,44 @@ public sealed class PrismFlowApp : ApplicationContext {
         IntPtr found = IntPtr.Zero;
         EnumWindows((hWnd, lParam) => {
             if (!IsWindowVisible(hWnd)) return true;
-            var sb = new StringBuilder(128);
+            var cls = new StringBuilder(64);
+            GetClassName(hWnd, cls, cls.Capacity);
+            if (!string.Equals(cls.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal)) {
+                return true;
+            }
+            var sb = new StringBuilder(256);
             GetWindowText(hWnd, sb, sb.Capacity);
             string title = sb.ToString();
-            if (title.StartsWith("PrismFlow", StringComparison.Ordinal)) {
-                found = hWnd;
-                return false;
+            if (!string.Equals(title, AppWindowTitle, StringComparison.Ordinal)) {
+                return true;
             }
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            try {
+                using (var proc = Process.GetProcessById((int)pid)) {
+                    string name = proc.ProcessName.ToLowerInvariant();
+                    if (name == "msedge" || name == "chrome" || name == "brave") {
+                        found = hWnd;
+                        return false;
+                    }
+                }
+            } catch { }
             return true;
         }, IntPtr.Zero);
         return found;
     }
 
     static string FindBrowserHost() {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string[] candidates = new[] {
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft\\Edge\\Application\\msedge.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft\\Edge\\Application\\msedge.exe"),
+            Path.Combine(localAppData, "Microsoft\\Edge\\Application\\msedge.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google\\Chrome\\Application\\chrome.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google\\Chrome\\Application\\chrome.exe")
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google\\Chrome\\Application\\chrome.exe"),
+            Path.Combine(localAppData, "Google\\Chrome\\Application\\chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BraveSoftware\\Brave-Browser\\Application\\brave.exe"),
+            Path.Combine(localAppData, "BraveSoftware\\Brave-Browser\\Application\\brave.exe")
         };
         foreach (string c in candidates) {
             if (File.Exists(c)) return c;
@@ -264,6 +301,7 @@ public sealed class PrismFlowApp : ApplicationContext {
             windowWasSeen = true;
             return;
         }
+        windowWasSeen = false;
         string host = FindBrowserHost();
         if (host != null) {
             var psi = new ProcessStartInfo {
