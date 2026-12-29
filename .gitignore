@@ -1,4 +1,6 @@
 node_modules/
+bin/
+PrismFlow.exe
 *.log
 *.mp4
 *.png

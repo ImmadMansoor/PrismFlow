@@ -1,21 +1,28 @@
 import {spawn} from 'node:child_process'
+import {existsSync} from 'node:fs'
 import {createInterface} from 'node:readline'
 import {fileURLToPath} from 'node:url'
 
+const compiledExe=fileURLToPath(new URL('./bin/KeyboardActivity.exe',import.meta.url))
+const toolsDir=fileURLToPath(new URL('./tools/',import.meta.url))
+
 // The helper's lifetime is tied to the parent's stdin pipe and this session.
-// It can emit only a ready notification or an anonymous activity pulse.
+// It emits only a ready notification or an anonymous key-down activity pulse.
 export function activity(pulse,ready,failed){
-  const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',
-    "Add-Type -Path './KeyboardActivity.cs' -ReferencedAssemblies System.Windows.Forms -ErrorAction Stop; [KeyboardActivity]::Run()"],
-    {cwd:fileURLToPath(new URL('./tools/',import.meta.url)),windowsHide:true,stdio:['pipe','pipe','ignore']})
+  const useCompiled=existsSync(compiledExe)
+  const child=useCompiled
+    ?spawn(compiledExe,[],{windowsHide:true,stdio:['pipe','pipe','ignore']})
+    :spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+      "Add-Type -Path './KeyboardActivity.cs' -ReferencedAssemblies System.Windows.Forms -ErrorAction Stop; [KeyboardActivity]::Run()"],
+      {cwd:toolsDir,windowsHide:true,stdio:['pipe','pipe','ignore']})
   let closed=false
-  const timeout=setTimeout(fail,9000)
+  const timeout=setTimeout(fail,useCompiled?4000:9000)
   function stop(){
     if(closed)return
     closed=true
     clearTimeout(timeout)
-    child.stdin.end()
-    if(child.exitCode===null)child.kill()
+    try{child.stdin.end()}catch{}
+    if(child.exitCode===null)try{child.kill()}catch{}
   }
   function fail(){
     if(closed)return

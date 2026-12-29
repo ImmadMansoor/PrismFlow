@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "start": "node server.js",
+    "build:app": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1",
     "test": "node --test"
   },
   "engines": {
