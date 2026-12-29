@@ -1,0 +1,52 @@
+import {chromium} from 'playwright-core'
+import assert from 'node:assert/strict'
+const browser=await chromium.launch({channel:'chrome',headless:true})
+try{
+const page=await browser.newPage({viewport:{width:1320,height:900}})
+page.setDefaultTimeout(5000)
+const errors=[]
+page.on('pageerror',e=>{errors.push(e);console.error(e)})
+page.on('console',m=>{if(m.type()==='error')console.log(m.text())})
+await page.goto('http://127.0.0.1:5173')
+await page.waitForSelector('.key')
+await page.waitForTimeout(350)
+const colors=()=>page.locator('.key').evaluateAll(keys=>new Set(keys.map(k=>k.style.getPropertyValue('--c'))).size)
+console.log('4-zone colors',await colors())
+await page.screenshot({path:'studio.png'})
+await page.selectOption('#layout','1')
+await page.waitForTimeout(100)
+assert.equal(await colors(),1)
+await page.selectOption('#layout','0')
+await page.getByText('Ripple',{exact:true}).first().click()
+await page.keyboard.press('d')
+await page.waitForTimeout(150)
+assert.ok(await colors()>4)
+const saved=page.waitForEvent('download')
+await page.click('#save')
+const preset=await (await saved).path()
+await page.click('#effects button:last-child')
+await page.setInputFiles('#preset',preset)
+await page.waitForFunction(()=>document.querySelector('#title').textContent==='Ripple')
+await page.click('#connect')
+await page.waitForSelector('#scan:enabled',{state:'attached',timeout:7000})
+console.log(await page.textContent('#message'))
+await page.keyboard.press('Escape')
+for(const path of process.argv.slice(2)){
+  await page.setInputFiles('#file',path)
+  await page.waitForSelector('#corners')
+  const box=await page.locator('#corners').boundingBox()
+  const corners=path.includes('1908')?[[.04,.79],[.49,.05],[.82,.19],[.35,.96]]:[[.22,.2],[.81,.53],[.66,.71],[.07,.37]]
+  for(const [x,y] of corners)await page.mouse.click(box.x+x*box.width,box.y+y*box.height)
+  await page.click('#use')
+  await page.waitForTimeout(550)
+  console.log('video colors',await colors())
+  assert.ok(await colors()>4)
+  await page.click('#play')
+  assert.equal(await page.locator('video').evaluate(v=>v.paused),true)
+}
+await page.setViewportSize({width:390,height:844})
+assert.ok(await page.evaluate(()=>document.body.scrollWidth<=390))
+assert.deepEqual(errors,[])
+console.log('Smoke passed')
+}finally{await browser.close()}
+

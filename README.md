@@ -1,0 +1,41 @@
+# PrismFlow
+
+A local RGB studio for experimenting with a single effect on different keyboard layouts. Early prototype for Node.js 22+ and a current desktop browser.
+
+## Start
+
+On Windows with dependencies installed, double-click Start PrismFlow.cmd. For a fresh checkout use these commands.
+
+```sh
+npm ci --ignore-scripts
+npm start
+```
+
+Visit http://127.0.0.1:5173 and keep the server running. Ctrl+C stops the server.
+
+- Choose a simulated layout. Four zones are the default. These are equal-width regions of a compact reference keyboard, not a measured map of a particular laptop.
+- Select Ripple, then click or type on the preview. Key positions are processed in the focused page only. No global keyboard hook, text logging or remote service is used.
+- Save and open versioned JSON presets for the six built-in effects. Presets omit the hardware layout so they can be reused.
+- For video, use Import video and scrub to a clear frame. Click the keyboard corners starting at Esc, then top right, bottom right and bottom left in keyboard order. Preview video loops the whole clip and samples it locally through a perspective transform. Use a steady shot with no cuts. Reflections, hands and camera motion appear in the colors. This does not infer triggers, isolate LEDs or save the video as a JSON preset.
+
+## Hardware support
+
+Run [OpenRGB](https://openrgb.org/) separately and start its SDK server on 127.0.0.1 port 6742. Check the [supported devices](https://openrgb.org/devices.html) and save your current lighting profile first. Close conflicting lighting controllers.
+
+Connect keyboard scans only. Selecting a Stream button requests custom mode and sends RGB frames at up to about 15 Hz. Pause holds the current frame. Stop streaming or hide the tab to stop updates. Reapply the previous profile in OpenRGB to restore lighting.
+
+Only OpenRGB keyboard controllers with LEDs are listed. Direct control must work in OpenRGB. The physical output follows the SDK LED count and matrix, falling back to linear order. The preview layout only changes the simulator. Matrix gaps, auxiliary LEDs and vendor-specific zone order may need calibration. No laptop model has been physically verified yet, including the HP OMEN 16-am2013dx. No native HP firmware writes are included.
+
+## Development
+
+Run `npm test` for engine and mocked SDK tests. With Chrome installed and the studio running, run `node smoke.mjs` for browser tests. Optionally append local MP4 paths to exercise sampling with approximate corners. The script captures a local studio.png before opening any files. Recordings and screenshots are excluded from Git.
+
+- public/engine.js defines the normalized effect field, zone projection and video sampling.
+- public/video.js handles browser decoding and four-corner mapping.
+- public/app.js controls preview and output. Only RGB frames and temporary device IDs are sent to the local bridge.
+- hardware.js adapts [openrgb-sdk](https://github.com/mola19/openrgb-sdk). To add a backend, implement discovery, explicit selection, validated frame updates and invalidation on hardware changes. Keep mock tests for each layout.
+- Local assets use [chroma.js](https://github.com/gka/chroma.js), [perspective-transform](https://github.com/jlouthan/perspective-transform), [Lucide](https://lucide.dev/) and [Inter](https://rsms.me/inter/).
+
+## License
+
+Project code uses AGPL-3.0-only. See LICENSE and NOTICES.md. Dependencies keep their upstream licenses. Review source provenance, compatibility and notice requirements before incorporating additional code. Keep the complete corresponding source available when distributing builds. This local development server is intended for loopback use only.
