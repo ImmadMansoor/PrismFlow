@@ -414,6 +414,39 @@ SOFTWARE.
 
 The HP OMEN adapter uses node-hid and HIDAPI. Protocol references for the standard LampArray report layout and HP virtual keyboard identification include https://github.com/P4R1H/ohman/blob/main/src/Hid.cs and https://github.com/P4R1H/ohman/blob/main/tools/check-zones.ps1. No Ohman binary or firmware driver is bundled.
 
+## Multi-Brand Native HID Protocol Attributions
+
+PrismFlow is licensed under **AGPL-3.0-only**. The native brand drivers under `drivers/` adapt verified USB HID packet structures from the following AGPL-3.0-compatible open-source projects (MIT and GPL-3.0, combined under GPLv3/AGPLv3 §13 terms):
+
+### 4JX/L5P-Keyboard-RGB (GPL-3.0)
+- Source: https://github.com/4JX/L5P-Keyboard-RGB (`driver/src/lib.rs`)
+- Used in: `drivers/lenovo.js` (Lenovo Legion 5 / 5 Pro / LOQ / IdeaPad Gaming ITE `0x048D:0xC9xx` 33-byte Feature Report `0xCC` 4-zone RGB protocol).
+- License: GNU General Public License v3.0.
+
+### BartoszCichecki/LenovoLegionToolkit (GPL-3.0)
+- Source: https://github.com/BartoszCichecki/LenovoLegionToolkit (`LenovoLegionToolkit.Lib/Controllers/RGBKeyboardBacklightController.cs` and `LenovoLegionToolkit.Lib/System/Devices.cs`)
+- Used in: `drivers/lenovo.js` (Lenovo `0x048D` PID mask `0xC900` and HID Usage Page `0xFF89` / Usage `0x00CC` device matching).
+- License: GNU General Public License v3.0.
+
+### seerge/g-helper (GPL-3.0)
+- Source: https://github.com/seerge/g-helper (`app/USB/AsusHid.cs`, `app/USB/Aura.cs`)
+- Used in: `drivers/asus.js` (ASUS ROG / Strix / Zephyrus / Flow / TUF `0x0B05` Aura PID table, `AuraProbe` backlight-type detection, `0x5D` Direct mode `0xBC` and Static fallback `0xB3` reports).
+- License: GNU General Public License v3.0.
+
+### blue0x1/mystickeys (MIT)
+- Source: https://github.com/blue0x1/mystickeys (`mystickeys/backends.py`, `mystickeys/device.py`)
+- Used in: `drivers/msi.js` (MSI Mystic Light `0x1462` 4-zone 64-byte Feature Report protocol, motherboard PID exclusion `0x7B00..0x7FFF`, flash restore `0xB0`, and MSI SteelSeries `0x1770:0xFF00` 3-zone protocol).
+- License: MIT License (Copyright (c) blue0x1 and mystickeys contributors).
+
+### aaronparayil/RaptorSense (GPL-3.0) & Order52/truesense (MIT)
+- Source: https://github.com/aaronparayil/RaptorSense (`src/RaptorSense.Core/Hardware/EneKeyboard.cs`, `Ph16Keyboard.cs`, `Layout/KeyMap.cs`) and https://github.com/Order52/truesense
+- Used in: `drivers/acer.js` (Acer ENE KB5130 `0x0CF2:0x5130` 4-zone HID probe & `0xA4` reports; Acer Predator Helios 16/18 Chicony `0x04F2:0x0117/011A/0119` per-key checksummed packets and 22×6 cell map).
+- License: GNU General Public License v3.0 (RaptorSense) and MIT License (truesense).
+
+### USB-IF HID Lighting and Illumination (LampArray)
+- Reference: USB HID Usage Tables (Usage Page `0x59`, Usage `0x01`), used by Windows 11 Dynamic Lighting.
+- Used in: `drivers/lamparray.js` (generic LampArray attribute query, multi-LED report chunking, and autonomous mode release).
+
 
 ## ws 8.23.4 (MIT)
 

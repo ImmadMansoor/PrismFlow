@@ -32,6 +32,20 @@ Search by effect name or filter the animated thumbnails by category. Use the exp
 
 ## Hardware support
 
+PrismFlow combines native USB HID drivers (adapted from MIT and GPL-3.0 open-source hardware projects — see [NOTICES.md](NOTICES.md)) with the **OpenRGB SDK** to work across major laptop brands and external keyboards without vendor bloatware.
+
+| Brand / Family | Protocol / Driver | Zones / Mode | Verification Status | Upstream Protocol Reference |
+|---|---|---|---|---|
+| **HP OMEN 16** (`0461:0003`) | Native HID LampArray (`hp-omen`) | 4 zones (QWER/ASDF inset map) | **Physically Verified** (HyperX OMEN 16-am2xxx) | USB-IF HID `0x59` / `ohman` |
+| **Lenovo Legion 5 / 5 Pro / Slim / LOQ / IdeaPad Gaming** (`048D:C9xx`) | Native ITE HID (`lenovo-4zone`) | 4 zones (left → right) | Protocol Verified (unit-tested; community hardware testing open) | `4JX/L5P-Keyboard-RGB` & `LenovoLegionToolkit` (GPL-3.0) |
+| **ASUS ROG / Strix / Zephyrus / Flow / TUF** (`0B05`) | Native Aura HID (`asus-aura`) | 4 zones or 1 zone (auto-probed) | Protocol Verified (unit-tested; community hardware testing open) | `seerge/g-helper` (GPL-3.0) |
+| **MSI Mystic Light** (`1462:156x/160x`) | Native Mystic Light HID (`msi-mystic`) | 4 zones + flash restore on Stop | Protocol Verified (unit-tested; community hardware testing open) | `blue0x1/mystickeys` (MIT) |
+| **MSI SteelSeries 3-Zone** (`1770:FF00`) | Native SteelSeries HID (`msi-steelseries-3zone`) | 3 zones | Protocol Verified (unit-tested; community hardware testing open) | `blue0x1/mystickeys` (MIT) |
+| **Acer Predator / Nitro (ENE KB5130)** (`0CF2:5130`) | Native ENE HID (`acer-ene-4zone`) | 4 zones | Protocol Verified (unit-tested; community hardware testing open) | `aaronparayil/RaptorSense` (GPL-3.0) |
+| **Acer Predator Helios 16/18** (`04F2:0117/011A/0119`) | Native Chicony HID (`acer-ph16-perkey`) | Per-key (128-cell 22×6 grid) | Protocol Verified (unit-tested; community hardware testing open) | `aaronparayil/RaptorSense` (GPL-3.0) & `truesense` (MIT) |
+| **Windows 11 Dynamic Lighting Keyboards** (HP Victus, Razer, Logitech, Surface, etc.) | Generic USB-IF HID LampArray (`hid-lamparray`) | Auto-detected (1-zone, 4-zone, or per-key up to 256 LEDs) | Protocol Verified (unit-tested; community hardware testing open) | USB-IF HID Usage Page `0x59` |
+| **500+ Desktop & Laptop Keyboards** (Dell Alienware, Razer, Corsair, Logitech, Gigabyte, Clevo, QMK, etc.) | Local **OpenRGB SDK** (`127.0.0.1:6742`) | Matrix per-key / multi-zone | Verified (mocked + live SDK) | `openrgb-sdk` (MIT) |
+
 ### HP OMEN on Windows
 
 If a rainbow keeps overwriting the selected effect, open OMEN Gaming Hub → HyperX OMEN 16 → Lighting → Proceed with basic lighting. Leave the backlight enabled and select static lighting. This removes this device from Light Studio until you reassign it. To reverse the change after stopping PrismFlow, choose Configure with OMEN Light Studio on the same page.

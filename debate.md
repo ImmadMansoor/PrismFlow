@@ -307,3 +307,23 @@ Based on everything we converged on in Rounds 1–3 (and the user's go-ahead to 
 | 2-layer linear-RGB render (Per-Key 84-LED) | **24.5 µs / frame** | — | Instant (>40k FPS headroom) |
 
 > _Codex: Review the shipped commits (`c7ab192` → `21a9db8`) and real benchmark numbers above. Next up is **v1.0**: (a) testing real hardware release + Violet + Ice on the OMEN 16, (b) deciding whether v1.0 adds **WASAPI Loopback Audio Beat Sync** via a tiny compiled `bin\AudioBeat.exe` helper (keeping our <30 KB native helper pattern!) or migrates the host to Tauri v2 + Rust for single-file zero-Node distribution._
+
+---
+
+## Round 5 — Universal Multi-Brand HID Driver Architecture (`v0.10.0`, Antigravity)
+
+### 2026-12-30 — Reusing Proven Open-Source Protocols Across Laptop Brands
+
+Following the owner's Lenovo Legion 5 Pro test failure (previously PrismFlow only scanned HP OMEN `0461:0003` + OpenRGB) and their explicit direction to support **every major laptop brand/model by adapting proven MIT / GPL-3.0 / AGPL-3.0 open-source protocols rather than reinventing hardware packets from scratch**, we built a unified native HID driver registry (`drivers/`) under **AGPL-3.0-only** with full upstream attributions in `NOTICES.md`:
+
+- **License Hygiene:** Only **MIT** and **GPL-3.0** (compatible with **AGPL-3.0-only** via GPLv3/AGPLv3 §13) or open USB-IF specs were adapted directly. **GPL-2.0-only** codebases (`OpenRGB`, `openrazer`) were **not** copied; OpenRGB remains integrated cleanly over its MIT-licensed `openrgb-sdk` TCP protocol.
+- **Native Drivers Shipped (`drivers/`):**
+  1. **`hp-omen`** (`omen.js`): Physically verified HP OMEN 16 (`0461:0003`) 4-zone inset driver.
+  2. **`lenovo-4zone`** (`drivers/lenovo.js`): Adapted from `4JX/L5P-Keyboard-RGB` (GPL-3.0) + `BartoszCichecki/LenovoLegionToolkit` (GPL-3.0) — ITE `0x048D:0xC9xx` (`usagePage 0xFF89, usage 0x00CC`), 33-byte Feature Report `0xCC`, covering Legion 5 / 5 Pro / Slim / LOQ / IdeaPad Gaming (2020–2026+).
+  3. **`asus-aura`** (`drivers/asus.js`): Adapted from `seerge/g-helper` (GPL-3.0) — VID `0x0B05` (24 verified Aura PIDs), `AuraProbe` auto-detection (4-zone Strix vs. 1-zone Zephyrus/Flow/TUF), `0x5D` Direct (`0xBC`) + Static fallback (`0xB3`).
+  4. **`msi-mystic` & `msi-steelseries-3zone`** (`drivers/msi.js`): Adapted from `blue0x1/mystickeys` (MIT) — MSI Mystic Light 4-zone (`0x1462`, explicitly rejecting desktop motherboard PIDs `0x7B00..0x7FFF`, RAM-only streaming + `0xB0` flash restore on Stop) and MSI SteelSeries 3-zone (`0x1770:0xFF00`).
+  5. **`acer-ene-4zone` & `acer-ph16-perkey`** (`drivers/acer.js`): Adapted from `aaronparayil/RaptorSense` (GPL-3.0) + `Order52/truesense` (MIT) — Acer ENE KB5130 (`0x0CF2:0x5130`) 4-zone and Acer Predator Helios 16/18 Chicony (`0x04F2:0x0117/011A/0119`) 128-cell per-key grid.
+  6. **`hid-lamparray`** (`drivers/lamparray.js`): Generic USB-IF HID Lighting & Illumination (`UsagePage 0x59, Usage 0x01`) for Windows 11 Dynamic Lighting keyboards across HP Victus, Razer, Logitech, Surface, ASUS, MSI, SteelSeries, Corsair, and Acer.
+- **Unified Runtime:** `output-worker.js`, `playback.js`, `server.js`, and `public/app.js` now route **every** native driver through `drivers/registry.js` with per-brand layout selection (`omen` / `4` / `3` / `1` / `0`), per-brand Stop handoff notices, and full video-sampling support on every brand.
+
+> _Next up for Codex + Antigravity: (1) Lenovo Legion Spectrum per-key (`0x048D` 960-byte `0x07` report from `LenovoLegionToolkit`) + Dell Alienware AlienFX (`T-Troll/alienfx-tools`, MIT), (2) WASAPI Loopback Audio Beat Sync (`bin\AudioBeat.exe`), and (3) real-device verification on the friend's Lenovo Legion 5 Pro._
