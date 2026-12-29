@@ -1,11 +1,11 @@
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {makeBridge} from './hardware.js'
-import {makeOmen} from './omen.js'
+import {makeNativeRegistry} from './drivers/registry.js'
 import {attachPlayback} from './playback.js'
 
 const bridge=makeBridge()
-const omen=makeOmen()
+const native=makeNativeRegistry()
 const appMode=process.env.PRISMFLOW_APP==='1'
 let shuttingDown=false
 
@@ -20,24 +20,32 @@ async function shutdown(code=0){
   }finally{
     server.close()
     bridge.close()
-    omen.close()
+    native.close()
     process.exit(code)
   }
 }
-process.on('exit',()=>omen.close())
+process.on('exit',()=>native.close())
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(0)})
 
 async function scan(){
   if(playback.busy())throw Error('A lighting stream is active. Stop the current stream or wait a moment and scan again.')
-  let native,reason
-  try{native=omen.scan()}catch(e){reason=e.message}
+  let nativeDevices=[],reason
+  try{nativeDevices=native.scan()}catch(e){reason=e.message}
   try{
-    const devices=(await bridge.scan()).map(d=>({...d,live:true}))
-    if(native)devices.unshift({...native,live:true})
+    const openrgb=(await bridge.scan()).map(d=>({
+      ...d,
+      driver:'openrgb',
+      brand:'OpenRGB',
+      native:false,
+      live:true,
+      layout:d.points.length<=4?String(d.points.length):'0',
+      handoff:'Reapply your previous lighting profile in OpenRGB if desired.'
+    }))
+    const devices=[...nativeDevices,...openrgb]
     if(!devices.length&&reason)throw Error(reason)
     return devices
   }catch(e){
-    if(native)return [{...native,live:true}]
+    if(nativeDevices.length)return nativeDevices
     throw Error(reason||e.message)
   }
 }
@@ -69,7 +77,12 @@ const server=createServer(async(req,res)=>{
   if(path==='/favicon.ico'){res.writeHead(204).end();return}
   if(req.method==='GET'&&path==='/health'){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
-      ok:true,version:'0.9.0',pid:process.pid,appMode,session:playback.status()
+      ok:true,
+      version:'0.10.0',
+      pid:process.pid,
+      appMode,
+      drivers:['hp-omen','lenovo-4zone','asus-aura','msi-mystic','msi-steelseries-3zone','acer-ene-4zone','acer-ph16-perkey','hid-lamparray','openrgb'],
+      session:playback.status()
     }))
     return
   }
@@ -97,12 +110,12 @@ const server=createServer(async(req,res)=>{
     const packet=body?JSON.parse(body):{}
     if(path==='/scan') res.end(JSON.stringify(await scan()))
     else if(path==='/frame'){
-      if(omen.owns(packet.id))omen.send(packet)
+      if(native.owns(packet.id))native.send(packet)
       else bridge.send(packet)
       res.end('{}')
     }
     else if(path==='/stop'){
-      if(omen.owns(packet.id))res.end(JSON.stringify(omen.close({fallbackColor:packet.fallbackColor})))
+      if(native.owns(packet.id))res.end(JSON.stringify(native.close({fallbackColor:packet.fallbackColor})))
       else res.end(JSON.stringify({released:true,fallbackApplied:false}))
     }
     else if(path==='/session/stop'){
@@ -125,5 +138,5 @@ const server=createServer(async(req,res)=>{
     else res.writeHead(404).end()
   }catch(err){res.writeHead(400).end(JSON.stringify({error:err.message}))}
 })
-const playback=attachPlayback(server,host,omen,bridge)
+const playback=attachPlayback(server,host,native,bridge)
 server.listen(5174,'127.0.0.1',()=>console.log('PrismFlow  http://'+host))

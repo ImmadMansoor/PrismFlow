@@ -2,6 +2,7 @@ import {Worker} from 'node:worker_threads'
 import {WebSocketServer} from 'ws'
 import {activity} from './activity.js'
 import {frame} from './omen.js'
+import {OMEN_HANDOFF} from './drivers/registry.js'
 import {
   effects,
   omenPoints,
@@ -14,7 +15,9 @@ function validOrder(order){
   return Array.isArray(order)&&order.length===3&&order.slice().sort().join()==='0,1,2'
 }
 
-export function renderer({native=true,points=omenPoints}={}){
+export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
+  const useOmenLayout=layout==='omen'||(layout===undefined&&native)
+  const count=Number.isInteger(zoneCount)?zoneCount:(points.length<=8?points.length:0)
   let cfg,origin,manual,hits=[]
   const clock=now=>cfg.time+(cfg.playing?(now-origin)*cfg.speed/1000:0)
   function update(c,now){
@@ -59,10 +62,9 @@ export function renderer({native=true,points=omenPoints}={}){
     for(const h of hits)if(h.fresh){h.t=t;h.fresh=false}
     const maxAge=cfg.overlay?Math.max(2,2/cfg.overlay.decay):2
     hits=hits.filter(h=>t-h.t<maxAge)
-    if(native){
+    if(useOmenLayout){
       return sampleCompositeOmen(cfg,t,hits)
     }
-    const count=points.length<=8?points.length:0
     return sampleCompositePoints(cfg,points,count,t,hits)
   }
   function snapshot(now){
@@ -77,7 +79,7 @@ export function renderer({native=true,points=omenPoints}={}){
     }
   }
   function setManual(data){
-    if(native)frame(data)
+    if(useOmenLayout)frame(data)
     else if(!Array.isArray(data)||data.length!==points.length)throw Error('Invalid LED frame')
     manual=data
     hits=[]
@@ -90,9 +92,10 @@ function validRgb(c){
 }
 
 export function createSessionManager({
-  omen,
+  omen=null,
+  native=null,
   bridge=null,
-  spawnWorker=()=>new Worker(new URL('./output-worker.js',import.meta.url)),
+  spawnWorker=descriptor=>new Worker(new URL('./output-worker.js',import.meta.url),{workerData:descriptor}),
   startActivity=activity,
   releaseTimeoutMs=2500
 }){
@@ -100,6 +103,30 @@ export function createSessionManager({
   let session=null
   let lastRelease=null
   const clients=new Set()
+
+  function resolveNative(id,meta={}){
+    if(native?.owns?.(id)) return native.get(id)
+    if(omen?.owns?.(id)){
+      return {
+        id,
+        driver:'hp-omen',
+        brand:'HP',
+        name:meta.name||'HP OMEN · 4 zones',
+        path:'hp-omen-vhf',
+        native:true,
+        layout:'omen',
+        zoneCount:4,
+        canCalibrate:true,
+        canCheckZones:true,
+        minInterval:33,
+        keepAlive:900,
+        points:omenPoints,
+        handoff:OMEN_HANDOFF,
+        meta:{}
+      }
+    }
+    return null
+  }
 
   function sendJson(ws,obj){
     if(ws.readyState===1)ws.send(JSON.stringify(obj))
@@ -118,8 +145,15 @@ export function createSessionManager({
       state,
       device:session?{
         id:session.id,
+        driver:session.driver,
+        brand:session.brand,
         name:session.name,
         native:session.native,
+        layout:session.layout,
+        zoneCount:session.zoneCount,
+        canCalibrate:session.canCalibrate,
+        canCheckZones:session.canCheckZones,
+        handoff:session.handoff,
         points:session.points,
         live:true
       }:null,
@@ -158,7 +192,7 @@ export function createSessionManager({
     s.stopInput=startActivity(()=>{
       if(session!==s||state!=='streaming')return
       if(!s.focused){
-        s.player.hit(s.native?2:{x:.5,y:.5,slot:2},performance.now())
+        s.player.hit(s.layout==='omen'?2:{x:.5,y:.5,slot:2},performance.now())
         draw(s)
       }
     },()=>{
@@ -183,8 +217,8 @@ export function createSessionManager({
     if(!colors)return
     const signature=JSON.stringify(colors)
     const elapsed=now-s.sent
-    const minInterval=s.native?33:33
-    const keepAlive=s.native?900:2500
+    const minInterval=s.minInterval||33
+    const keepAlive=s.keepAlive||(s.native?1500:2500)
     if(elapsed>=minInterval&&(signature!==s.previous||elapsed>=keepAlive)){
       s.previous=signature
       s.sent=now
@@ -213,20 +247,39 @@ export function createSessionManager({
 
   function start(id,meta={}){
     if(session)throw Error('Session already active')
-    const isNative=omen.owns(id)
-    const isOpenRgb=!isNative&&bridge?.owns?.(id)
-    if(!isNative&&!isOpenRgb)throw Error('Scan again to connect keyboard')
+    const nativeDesc=resolveNative(id,meta)
+    const isOpenRgb=!nativeDesc&&bridge?.owns?.(id)
+    if(!nativeDesc&&!isOpenRgb)throw Error('Scan again to connect keyboard')
 
-    if(isNative){
-      omen.close()
-      const worker=spawnWorker()
+    if(nativeDesc){
+      if(native)native.close()
+      else omen?.close()
+      const worker=spawnWorker({
+        driver:nativeDesc.driver,
+        path:nativeDesc.path,
+        meta:nativeDesc.meta||{}
+      })
       const s={
         id,
-        name:meta.name||'HP OMEN · 4 zones',
+        driver:nativeDesc.driver,
+        brand:nativeDesc.brand||'Native',
+        name:meta.name||nativeDesc.name,
         native:true,
-        points:omenPoints,
+        layout:nativeDesc.layout||'4',
+        zoneCount:nativeDesc.zoneCount??4,
+        canCalibrate:Boolean(nativeDesc.canCalibrate),
+        canCheckZones:Boolean(nativeDesc.canCheckZones),
+        handoff:nativeDesc.handoff||'',
+        minInterval:nativeDesc.minInterval||33,
+        keepAlive:nativeDesc.keepAlive||1500,
+        points:nativeDesc.points||omenPoints,
         worker,
-        player:renderer({native:true,points:omenPoints}),
+        player:renderer({
+          native:true,
+          layout:nativeDesc.layout||'4',
+          points:nativeDesc.points||omenPoints,
+          zoneCount:nativeDesc.zoneCount
+        }),
         ready:false,
         previous:'',
         sent:-Infinity,
@@ -269,8 +322,8 @@ export function createSessionManager({
         stopInput(s)
         session=null
         state='release_unconfirmed'
-        lastRelease={ok:false,fallbackApplied:false,error:err.message,at:Date.now(),reason:'worker_error'}
-        emitStatus({message:'OMEN connection dropped. Release unconfirmed.'})
+        lastRelease={ok:false,fallbackApplied:false,error:err.message,at:Date.now(),reason:'worker_error',handoff:s.handoff}
+        emitStatus({message:s.name+' connection dropped. Release unconfirmed.',handoff:s.handoff})
       })
       worker.on('exit',()=>{
         if(session!==s)return
@@ -283,8 +336,8 @@ export function createSessionManager({
         session=null
         if(state==='streaming'){
           state='release_unconfirmed'
-          lastRelease={ok:false,fallbackApplied:false,error:'Worker exited unexpectedly',at:Date.now(),reason:'worker_exit'}
-          emitStatus({message:'OMEN worker stopped unexpectedly. Release unconfirmed.'})
+          lastRelease={ok:false,fallbackApplied:false,error:'Worker exited unexpectedly',at:Date.now(),reason:'worker_exit',handoff:s.handoff}
+          emitStatus({message:s.name+' worker stopped unexpectedly. Release unconfirmed.',handoff:s.handoff})
         }
       })
       emitStatus()
@@ -294,11 +347,20 @@ export function createSessionManager({
     const info=bridge.info(id)
     const s={
       id,
+      driver:'openrgb',
+      brand:'OpenRGB',
       name:meta.name||info.name,
       native:false,
+      layout:info.points.length<=4?String(info.points.length):'0',
+      zoneCount:info.points.length<=8?info.points.length:0,
+      canCalibrate:false,
+      canCheckZones:false,
+      handoff:'Reapply your previous lighting profile in OpenRGB if desired.',
+      minInterval:33,
+      keepAlive:2500,
       points:info.points,
       worker:null,
-      player:renderer({native:false,points:info.points}),
+      player:renderer({native:false,layout:'0',points:info.points,zoneCount:info.points.length<=8?info.points.length:0}),
       ready:true,
       previous:'',
       sent:-Infinity,
@@ -367,14 +429,16 @@ export function createSessionManager({
           fallbackApplied:Boolean(result.fallbackApplied),
           error:result.error||null,
           at:Date.now(),
-          reason:options.reason||'stop'
+          reason:options.reason||'stop',
+          handoff:s.handoff
         }
         emitStatus({
           message:result.ok
             ?(result.fallbackApplied
-              ?'Released · Fallback static color sent and autonomous mode requested.'
-              :'Released · OMEN Lighting returned to autonomous mode.')
-            :'Release unconfirmed · '+(result.error||'No confirmation from HID driver.')
+              ?`Released ${s.name} · Fallback static color sent.`
+              :`Released ${s.name} · Control returned to device.`)
+            :`Release unconfirmed (${s.name}) · `+(result.error||'No confirmation from HID driver.'),
+          handoff:s.handoff
         })
         if(!result.ok){
           try{s.worker.terminate?.()}catch{}
@@ -442,7 +506,7 @@ export function createSessionManager({
           return
         }
         if(!session){
-          if(!msg.id||(!omen.owns(msg.id)&&!bridge?.owns?.(msg.id)))return client.close()
+          if(!msg.id||(!resolveNative(msg.id)&&!bridge?.owns?.(msg.id)))return client.close()
           clearTimeout(auth)
           start(msg.id,{name:msg.name})
           return
@@ -497,9 +561,12 @@ export function createSessionManager({
   }
 }
 
-export function attachPlayback(server,host,omen,bridge=null){
+export function attachPlayback(server,host,nativeOrOmen,bridge=null){
   const ws=new WebSocketServer({noServer:true,maxPayload:32768,perMessageDeflate:false})
-  const manager=createSessionManager({omen,bridge})
+  const opts=typeof nativeOrOmen?.get==='function'
+    ?{native:nativeOrOmen,bridge}
+    :{omen:nativeOrOmen,bridge}
+  const manager=createSessionManager(opts)
   server.on('upgrade',(req,socket,head)=>{
     if(req.headers.host!==host||req.headers.origin!=='http://'+host||req.url!=='/live')
       return socket.destroy()

@@ -260,9 +260,9 @@ let checking=false
 function checkZones(on){
   checking=on
   verify.textContent=on?'Resume effect':'Check zones'
-  $('calibrate').hidden=on||!device?.native
-  if(device?.native)$('info').textContent=on?'QWER + ASDF red · Left green · Middle blue · Right white':'Streaming to '+device.name
-  if(!on&&device?.native&&reactive(id))hit()
+  $('calibrate').hidden=on||!device?.canCalibrate
+  if(device?.canCheckZones)$('info').textContent=on?'QWER + ASDF red · Left green · Middle blue · Right white':'Streaming to '+device.name
+  if(!on&&device?.canCheckZones&&reactive(id))hit()
 }
 verify.onclick=()=>checkZones(!checking)
 try{
@@ -294,7 +294,7 @@ function post(data){
 function getFallbackRgb(){
   if(!$('useFallback').checked)return undefined
   const rgb=chroma($('fallbackColor').value).rgb().map(Math.round)
-  return order.map(i=>rgb[i])
+  return device?.canCalibrate?order.map(i=>rgb[i]):rgb
 }
 function showHandoff(text,warn=false){
   $('handoffText').textContent=text
@@ -334,7 +334,7 @@ function syncLive(manual){
     playing,
     reset:liveReset,
     brightness:scale,
-    order:device?.native?order:[0,1,2],
+    order:device?.canCalibrate?order:[0,1,2],
     overlay:ov,
     palette:palette.map(rgb=>rgb.map(Math.round))
   })
@@ -360,19 +360,21 @@ function applySessionState(msg){
     releasing=true
     $('status').textContent='Releasing…'
     $('connect').disabled=true
-    $('info').textContent=msg.message||'Releasing HP OMEN…'
+    $('info').textContent=msg.message||'Releasing keyboard…'
   }else if(msg.state==='released'){
     releasing=false
     $('connect').disabled=false
-    const note=msg.message||'Released · OMEN Lighting returned to autonomous mode.'
+    const note=msg.message||'Released · Control returned to device.'
+    const tip=msg.handoff||device?.handoff||''
     output(null,note,true)
-    showHandoff(note+' To return to HP OMEN Light Studio animations, open OMEN Gaming Hub → Lighting → Configure with OMEN Light Studio.')
+    showHandoff(tip?note+' '+tip:note)
   }else if(msg.state==='release_unconfirmed'){
     releasing=false
     $('connect').disabled=false
     const note=msg.message||'Release unconfirmed · Stop or reconnect to verify hardware state.'
+    const tip=msg.handoff||device?.handoff||''
     output(null,note,true)
-    showHandoff(note+' If lighting looks stuck, reconnect once and click Stop, or reopen OMEN Gaming Hub → Lighting.',true)
+    showHandoff((tip?note+' '+tip:note)+' If lighting looks stuck, reconnect once and click Stop.',true)
   }
 }
 function connectLive(d,reattach=false){
@@ -408,7 +410,7 @@ function connectLive(d,reattach=false){
       if(msg.type==='status')applySessionState(msg)
     }catch{}
   }
-  ws.onclose=()=>{if(socket===ws&&!releasing)output(null,'OMEN disconnected. Scan again.',true)}
+  ws.onclose=()=>{if(socket===ws&&!releasing)output(null,'Keyboard disconnected. Scan again.',true)}
 }
 function stopActiveDevice(){
   if(!device)return
@@ -431,29 +433,30 @@ function output(d,msg,alreadyStopped=false){
   $('persistTray').checked=false
   $('activityState').textContent=defaultStatus
   delete $('info').dataset.frames
-  verify.hidden=!d?.native
+  verify.hidden=!d?.canCheckZones
   if(checking)checkZones(false)
-  $('calibrate').hidden=!d?.native
+  $('calibrate').hidden=!d?.canCalibrate
   if(!d)$('calibration').close()
   if(device?.native&&!device.live&&!d&&!alreadyStopped){
     fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:device.id,fallbackColor:getFallbackRgb()})}).catch(()=>{})
   }
   device=d
   if(d?.live)connectLive(d,Boolean(d.reattach))
-  if(d?.native)$('layout').value='omen'
-  $('layout').disabled=!!d?.native
+  if(d?.layout&&['0','1','3','4','8','omen'].includes(d.layout))$('layout').value=d.layout
+  $('layout').disabled=Boolean(d?.layout==='omen')
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
   $('info').textContent=msg||(d?'Streaming to '+d.name:'Simulator only · Output stopped')
 }
 async function scan(){
   $('scan').disabled=true;$('list').replaceChildren()
-  $('message').textContent='Checking OMEN Lighting and OpenRGB…'
+  $('message').textContent='Scanning HP, Lenovo, ASUS, MSI, Acer, Windows Dynamic Lighting, and OpenRGB…'
   try{
     const devices=await api('scan')
-    $('message').textContent=devices.length?'Choose a keyboard to start streaming.':'No compatible keyboard found.'
+    $('message').textContent=devices.length?'Choose a keyboard to start streaming.':'No compatible keyboard found. Ensure OpenRGB SDK is running or close conflicting vendor apps.'
     for(const d of devices){
       const b=document.createElement('button')
-      b.textContent='Stream to '+d.name+(d.native?'':' ('+d.points.length+' LEDs)')
+      const suffix=d.native?'':' ('+d.points.length+' LEDs)'
+      b.textContent='Stream to '+d.name+suffix
       b.onclick=()=>{output(d);$('devices').close();$('connect').blur();if(reactive(id)&&id!==typingRipple)hit()}
       $('list').append(b)
       if(d.live){
@@ -603,16 +606,16 @@ function tick(now){
     busy=true;sent=now
     const count=device.points.length
     let colors
-    if(!device.native){
-      colors=id===-1
-        ?device.points.map(([x,y])=>videoColor(count<=8?zone(x,count):x,count<=8?.5:y,count<=8?1/count:1/15).map(c=>Math.round(c*lum)))
-        :sampleCompositePoints({effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits)
-    }else{
+    if(device.layout==='omen'){
       colors=device.points.map((_,slot)=>{
         const rgb=hpColors[slot]
         if($('calibration').open)return reading.length?[0,180,0]:[180,0,0]
         return order.map(i=>rgb[i])
       })
+    }else{
+      colors=id===-1
+        ?device.points.map(([x,y])=>videoColor(count<=8?zone(x,count):x,count<=8?.5:y,count<=8?1/count:1/15).map(c=>Math.round(c*lum)))
+        :sampleCompositePoints({effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits)
     }
     if(device.live){syncLive(colors);busy=false}
     else api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)

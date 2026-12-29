@@ -1,0 +1,315 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {EventEmitter} from 'node:events'
+import {
+  matchesLenovo4Zone,
+  buildLenovo4ZoneReport,
+  scanLenovo4Zone,
+  openLenovo4Zone
+} from '../drivers/lenovo.js'
+import {
+  matchesAsusAura,
+  buildAsusDirectSingle,
+  buildAsusDirect4Zone,
+  scanAsusAura,
+  openAsusAura
+} from '../drivers/asus.js'
+import {
+  matchesMsiMysticLight,
+  matchesMsiSteelSeries3Zone,
+  buildMsiMysticPacket,
+  buildMsiSteelSeriesColor,
+  scanMsi,
+  openMsiMysticLight,
+  openMsiSteelSeries3Zone
+} from '../drivers/msi.js'
+import {
+  matchesAcerEne,
+  matchesAcerPh16,
+  buildAcerEneStaticReport,
+  buildPh16Packet,
+  buildPh16FrameChunks,
+  scanAcer,
+  openAcerEne,
+  openAcerPh16
+} from '../drivers/acer.js'
+import {
+  matchesGenericLampArray,
+  parseLampArrayAttributes,
+  buildLampMultiUpdateReports,
+  scanGenericLampArray,
+  openGenericLampArray
+} from '../drivers/lamparray.js'
+import {makeNativeRegistry} from '../drivers/registry.js'
+import {createSessionManager} from '../playback.js'
+
+test('Lenovo Legion 5 Pro / LOQ 4-zone matcher and 33-byte HID report', () => {
+  assert.equal(matchesLenovo4Zone({vendorId: 0x048d, productId: 0xc975, usagePage: 0xff89, usage: 0x00cc}), true)
+  assert.equal(matchesLenovo4Zone({vendorId: 0x048d, productId: 0xc9a5, usagePage: 0xff89, usage: 0x00cc}), true)
+  // Standard keyboard collection on the same chip must be ignored.
+  assert.equal(matchesLenovo4Zone({vendorId: 0x048d, productId: 0xc975, usagePage: 0x01, usage: 0x06}), false)
+  assert.equal(matchesLenovo4Zone({vendorId: 0x0461, productId: 0x0003, usagePage: 0x59, usage: 0x01}), false)
+
+  const pkt = buildLenovo4ZoneReport([[255, 0, 10], [0, 200, 20], [30, 40, 250], [100, 110, 120]])
+  assert.equal(pkt.length, 33)
+  assert.deepEqual([...pkt.subarray(0, 17)], [
+    0xcc, 0x16, 0x01, 0x01, 0x02,
+    255, 0, 10,
+    0, 200, 20,
+    30, 40, 250,
+    100, 110, 120
+  ])
+  const dark = buildLenovo4ZoneReport([[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]])
+  assert.equal(dark[4], 0x00)
+
+  const writes = []
+  const hid = {
+    devices: () => [{vendorId: 0x048d, productId: 0xc975, usagePage: 0xff89, usage: 0x00cc, path: 'lenovo-l5p'}],
+    HID: class {
+      sendFeatureReport(bytes){ writes.push(bytes); return bytes.length }
+      close(){ writes.push('closed') }
+    }
+  }
+  const found = scanLenovo4Zone(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].driver, 'lenovo-4zone')
+  assert.match(found[0].name, /Legion 5 \/ 5 Pro/)
+  const drv = openLenovo4Zone(found[0].path, hid)
+  drv.send([[10, 20, 30], [40, 50, 60], [70, 80, 90], [100, 110, 120]])
+  const rel = drv.close({fallbackColor: [5, 15, 25]})
+  assert.deepEqual(rel, {released: true, fallbackApplied: true, error: null})
+  assert.equal(writes.length, 4) // scan close + send + fallback + close
+  assert.deepEqual(writes[2].slice(5, 8), [5, 15, 25])
+})
+
+test('ASUS ROG / TUF Aura probe detects 4-zone vs 1-zone and builds Direct packets', () => {
+  assert.equal(matchesAsusAura({vendorId: 0x0b05, productId: 0x19b6, usagePage: 0xff31}), true)
+  assert.equal(matchesAsusAura({vendorId: 0x0b05, productId: 0x19b6, usagePage: 0x01}), false)
+
+  const single = buildAsusDirectSingle([11, 22, 33])
+  assert.equal(single.length, 64)
+  assert.deepEqual([...single.subarray(0, 4)], [0x5d, 0xbc, 0x01, 0x01])
+  assert.deepEqual([...single.subarray(9, 12)], [11, 22, 33])
+
+  const four = buildAsusDirect4Zone([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]])
+  assert.deepEqual([...four.subarray(0, 5)], [0x5d, 0xbc, 0x00, 0x01, 0x04])
+  assert.deepEqual([...four.subarray(9, 21)], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+
+  const sent = []
+  const hid = {
+    devices: () => [{vendorId: 0x0b05, productId: 0x19b6, usagePage: 0xff31, path: 'asus-strix'}],
+    HID: class {
+      write(bytes){ sent.push(['w', bytes[0], bytes[1]]) }
+      getFeatureReport(){
+        const b = Buffer.alloc(64)
+        b.set([0x5d, 0x05, 0x20, 0x31, 0x00, 0x20, 0, 0, 0, 0x02]) // MultiZone = 4 zones
+        return b
+      }
+      sendFeatureReport(bytes){ sent.push(['f', bytes[0], bytes[1]]); return bytes.length }
+      close(){}
+    }
+  }
+  const found = scanAsusAura(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].zoneCount, 4)
+  const drv = openAsusAura(found[0].path, hid, found[0].meta)
+  drv.send([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]])
+  const rel = drv.close({fallbackColor: [9, 8, 7]})
+  assert.equal(rel.released, true)
+  assert.equal(rel.fallbackApplied, true)
+})
+
+test('MSI Mystic Light ignores desktop motherboards and restores flash on Stop', () => {
+  assert.equal(matchesMsiMysticLight({vendorId: 0x1462, productId: 0x1562, usagePage: 0xff00}), true)
+  // Desktop motherboard PIDs 0x7B00..0x7FFF must never match.
+  assert.equal(matchesMsiMysticLight({vendorId: 0x1462, productId: 0x7c95, usagePage: 0xff00}), false)
+  assert.equal(matchesMsiSteelSeries3Zone({vendorId: 0x1770, productId: 0xff00}), true)
+
+  const pkt = buildMsiMysticPacket(0x01, [0x04])
+  assert.equal(pkt.length, 64)
+  assert.deepEqual([...pkt.subarray(0, 3)], [0x02, 0x01, 0x04])
+
+  const ss = buildMsiSteelSeriesColor(2, [10, 20, 30])
+  assert.deepEqual([...ss], [0x01, 0x02, 0x42, 2, 10, 20, 30, 0xec])
+
+  const cmds = []
+  const hid = {
+    devices: () => [
+      {vendorId: 0x1462, productId: 0x1562, usagePage: 0xff00, path: 'msi-ml'},
+      {vendorId: 0x1770, productId: 0xff00, usagePage: 0xff00, path: 'msi-ss'}
+    ],
+    HID: class {
+      sendFeatureReport(bytes){ cmds.push([bytes[0], bytes[1], bytes[2]]); return bytes.length }
+      getFeatureReport(){ return Buffer.alloc(64) }
+      close(){}
+    }
+  }
+  const found = scanMsi(hid)
+  assert.equal(found.length, 2)
+  const ml = openMsiMysticLight('msi-ml', hid)
+  ml.send([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]])
+  const rel = ml.close()
+  assert.equal(rel.released, true)
+  // Last command before close must be P_LOAD (0xB0) to restore saved flash profile.
+  assert.deepEqual(cmds.at(-1), [0x02, 0xb0, 0x00])
+
+  const ssDrv = openMsiSteelSeries3Zone('msi-ss', hid)
+  ssDrv.send([[10, 20, 30], [40, 50, 60], [70, 80, 90]])
+  assert.equal(ssDrv.close().released, true)
+})
+
+test('Acer ENE KB5130 4-zone and Chicony PH16 per-key packets match upstream spec', () => {
+  assert.equal(matchesAcerEne({vendorId: 0x0cf2, productId: 0x5130}), true)
+  assert.equal(matchesAcerPh16({vendorId: 0x04f2, productId: 0x0117, usagePage: 0xff02}), true)
+
+  const ene = buildAcerEneStaticReport(0x04, [12, 34, 56], 80)
+  assert.deepEqual([...ene], [0xa4, 0x21, 0x02, 80, 0, 0, 12, 34, 56, 0x04, 0])
+
+  const p = buildPh16Packet(0x08, 0x02, 0x33, 0x05, 50, 0x08, 0x01)
+  assert.equal(p.length, 8)
+  const sum = p.subarray(0, 7).reduce((a, b) => a + b, 0)
+  assert.equal(p[7], (0xff - sum) & 0xff)
+
+  const chunks = buildPh16FrameChunks(Array.from({length: 128}, (_, i) => [i, 255 - i, 42]))
+  assert.equal(chunks.length, 8)
+  assert.equal(chunks[0].length, 65)
+  assert.deepEqual([...chunks[0].subarray(0, 5)], [0x00, 0x00, 0, 255, 42])
+
+  const hid = {
+    devices: () => [
+      {vendorId: 0x0cf2, productId: 0x5130, path: 'acer-ene'},
+      {vendorId: 0x04f2, productId: 0x0117, usagePage: 0xff02, path: 'acer-ph16'}
+    ],
+    HID: class {
+      constructor(path){ this.path = path }
+      getFeatureReport(id){
+        if(id === 0xa1) return Buffer.from([0xa1, 1, 0x21, 0, 0, 0, 0, 0, 0, 0, 0])
+        if(id === 0xa3) return Buffer.from([0xa3, 0x21, 0, 0, 4, 0xff, 0, 0, 0])
+        return Buffer.alloc(9)
+      }
+      sendFeatureReport(b){ return b.length }
+      write(b){ return b.length }
+      close(){}
+    }
+  }
+  const found = scanAcer(hid)
+  assert.equal(found.length, 2)
+  assert.equal(found[0].driver, 'acer-ene-4zone')
+  assert.equal(found[1].driver, 'acer-ph16-perkey')
+  assert.equal(found[1].points.length, 128)
+
+  const eneDrv = openAcerEne('acer-ene', hid)
+  eneDrv.send([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]])
+  assert.equal(eneDrv.close().released, true)
+
+  const phDrv = openAcerPh16('acer-ph16', hid)
+  phDrv.send(Array.from({length: 128}, () => [50, 100, 150]))
+  assert.equal(phDrv.close({fallbackColor: [10, 20, 30]}).fallbackApplied, true)
+})
+
+test('Generic HID LampArray skips HP OMEN and chunks multi-LED updates with UpdateComplete', () => {
+  // HP OMEN VHF must stay on the dedicated OMEN driver.
+  assert.equal(matchesGenericLampArray({
+    vendorId: 0x0461, productId: 0x0003, usagePage: 0x59, usage: 0x01,
+    path: 'abc#HID_DEVICE_SYSTEM_VHF#test'
+  }), false)
+  // Any other Windows Dynamic Lighting keyboard matches.
+  assert.equal(matchesGenericLampArray({
+    vendorId: 0x1532, productId: 0x0255, usagePage: 0x59, usage: 0x01,
+    path: 'razer-dynamic'
+  }), true)
+
+  const attr = Buffer.alloc(23)
+  attr[0] = 0x01
+  attr.writeUInt16LE(12, 1)
+  attr.writeUInt32LE(300000, 3)
+  attr.writeUInt32LE(120000, 7)
+  attr.writeUInt32LE(1, 15) // Keyboard
+  attr.writeUInt32LE(16000, 19)
+  const parsed = parseLampArrayAttributes(attr)
+  assert.equal(parsed.lampCount, 12)
+  assert.equal(parsed.kind, 1)
+
+  const pkts = buildLampMultiUpdateReports(Array.from({length: 12}, (_, i) => [i, i * 2, i * 3]))
+  assert.equal(pkts.length, 2)
+  assert.equal(pkts[0][1], 8)
+  assert.equal(pkts[0][2], 0x00) // not last
+  assert.equal(pkts[1][1], 4)
+  assert.equal(pkts[1][2], 0x01) // UpdateComplete
+
+  const ops = []
+  const hid = {
+    devices: () => [{
+      vendorId: 0x1532, productId: 0x0255, usagePage: 0x59, usage: 0x01,
+      manufacturer: 'Razer', product: 'Blade Dynamic', path: 'razer-dynamic'
+    }],
+    HID: class {
+      getFeatureReport(id){
+        if(id === 0x01) return attr
+        const r = Buffer.alloc(32)
+        r[0] = 0x03
+        r.writeUInt32LE(this.lastLamp * 25000, 3)
+        r.writeUInt32LE((this.lastLamp % 2) * 50000, 7)
+        return r
+      }
+      sendFeatureReport(b){
+        if(b[0] === 0x02) this.lastLamp = b[1] | (b[2] << 8)
+        ops.push([b[0], b[1]])
+        return b.length
+      }
+      close(){}
+    }
+  }
+  const found = scanGenericLampArray(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].driver, 'hid-lamparray')
+  assert.equal(found[0].points.length, 12)
+  const drv = openGenericLampArray(found[0].path, hid, found[0].meta)
+  drv.send(Array.from({length: 12}, () => [20, 40, 60]))
+  const rel = drv.close()
+  assert.equal(rel.released, true)
+  assert.deepEqual(ops.at(-1), [0x06, 0x01]) // autonomous restored
+})
+
+test('Unified registry scans multiple brands and streams Lenovo via session manager', async () => {
+  const hid = {
+    devices: (vid, pid) => {
+      const all = [
+        {vendorId: 0x048d, productId: 0xc975, usagePage: 0xff89, usage: 0x00cc, path: 'lenovo-l5p'},
+        {vendorId: 0x1770, productId: 0xff00, usagePage: 0xff00, path: 'msi-ss'}
+      ]
+      if(vid !== undefined) return all.filter(d => d.vendorId === vid && (pid === undefined || d.productId === pid))
+      return all
+    },
+    HID: class {
+      sendFeatureReport(b){ return b.length }
+      close(){}
+    }
+  }
+  const registry = makeNativeRegistry(hid)
+  const found = registry.scan()
+  assert.equal(found.length, 2)
+  assert.deepEqual(found.map(d => d.driver), ['lenovo-4zone', 'msi-steelseries-3zone'])
+
+  let workerDesc = null
+  const mgr = createSessionManager({
+    native: registry,
+    spawnWorker: desc => {
+      workerDesc = desc
+      const w = new EventEmitter()
+      w.postMessage = msg => {
+        if(msg?.type === 'stop') setImmediate(() => w.emit('message', {type: 'released', ok: true, fallbackApplied: false}))
+      }
+      setImmediate(() => w.emit('message', {type: 'ready'}))
+      return w
+    }
+  })
+  const lenovo = found[0]
+  mgr.start(lenovo.id, {name: lenovo.name})
+  assert.equal(workerDesc.driver, 'lenovo-4zone')
+  assert.equal(workerDesc.path, 'lenovo-l5p')
+  assert.equal(mgr.status().device.brand, 'Lenovo')
+  const res = await mgr.stop({reason: 'test'})
+  assert.equal(res.state, 'released')
+  assert.equal(res.ok, true)
+})
