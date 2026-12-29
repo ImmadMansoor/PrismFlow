@@ -449,7 +449,7 @@ function output(d,msg,alreadyStopped=false){
 }
 async function scan(){
   $('scan').disabled=true;$('list').replaceChildren()
-  $('message').textContent='Scanning HP, Lenovo, ASUS, MSI, Acer, Windows Dynamic Lighting, and OpenRGB…'
+  $('message').textContent='Scanning HP, Lenovo, ASUS, MSI, Acer, Alienware, Razer, ITE 8291, Dynamic Lighting, and OpenRGB…'
   try{
     const devices=await api('scan')
     $('message').textContent=devices.length?'Choose a keyboard to start streaming.':'No compatible keyboard found. Ensure OpenRGB SDK is running or close conflicting vendor apps.'

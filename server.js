@@ -78,10 +78,16 @@ const server=createServer(async(req,res)=>{
   if(req.method==='GET'&&path==='/health'){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
       ok:true,
-      version:'0.10.0',
+      version:'0.11.0',
       pid:process.pid,
       appMode,
-      drivers:['hp-omen','lenovo-spectrum','lenovo-4zone','asus-aura','msi-mystic','msi-steelseries-3zone','acer-ene-4zone','acer-ph16-perkey','hid-lamparray','openrgb'],
+      drivers:[
+        'hp-omen','lenovo-spectrum','lenovo-4zone','asus-aura',
+        'msi-steelseries-perkey','msi-mystic','msi-steelseries-3zone',
+        'acer-ene-4zone','acer-ph16-perkey',
+        'alienware-v5','alienware-v4',
+        'ite8291-perkey','razer-blade','hid-lamparray','openrgb'
+      ],
       session:playback.status()
     }))
     return

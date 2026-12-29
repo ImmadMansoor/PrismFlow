@@ -15,18 +15,49 @@ import {
   matchesAsusAura,
   buildAsusDirectSingle,
   buildAsusDirect4Zone,
+  buildAsusDirectPerKeyPackets,
+  ASUS_PERKEY_LED_COUNT,
   scanAsusAura,
   openAsusAura
 } from '../drivers/asus.js'
 import {
   matchesMsiMysticLight,
   matchesMsiSteelSeries3Zone,
+  matchesMsiPerKey,
   buildMsiMysticPacket,
   buildMsiSteelSeriesColor,
+  buildMsiPerKeyRegionPacket,
+  buildMsiPerKeyRefreshPacket,
+  msiPerKeyEntries,
   scanMsi,
   openMsiMysticLight,
-  openMsiSteelSeries3Zone
+  openMsiSteelSeries3Zone,
+  openMsiPerKey
 } from '../drivers/msi.js'
+import {
+  matchesAlienwareV4,
+  matchesAlienwareV5,
+  buildAlienwareV4Control,
+  buildAlienwareV4SetOneColor,
+  buildAlienwareV5ColorPackets,
+  scanAlienware,
+  openAlienwareV4,
+  openAlienwareV5
+} from '../drivers/alienware.js'
+import {
+  matchesIte8291,
+  buildIte8291UserMode,
+  buildIte8291RowBuffer,
+  ITE8291_LEDS,
+  scanIte8291,
+  openIte8291
+} from '../drivers/ite8291.js'
+import {
+  matchesRazerBlade,
+  buildRazerStaticReport,
+  scanRazerBlade,
+  openRazerBlade
+} from '../drivers/razer.js'
 import {
   matchesAcerEne,
   matchesAcerPh16,
@@ -375,4 +406,178 @@ test('Unified registry scans multiple brands and streams Lenovo via session mana
   const res = await mgr.stop({reason: 'test'})
   assert.equal(res.state, 'released')
   assert.equal(res.ok, true)
+})
+
+test('ASUS ROG Per-Key 178-LED Aura probe and chunked 0xBC packets', () => {
+  const frame = Array.from({length: ASUS_PERKEY_LED_COUNT}, (_, i) => [i & 0xff, (255 - i) & 0xff, 42])
+  const pkts = buildAsusDirectPerKeyPackets(frame)
+  // 167 keys / 16 per packet = 11 chunks + 1 tail commit packet = 12 packets.
+  assert.equal(pkts.length, 12)
+  assert.deepEqual([...pkts[0].subarray(0, 8)], [0x5d, 0xbc, 0x00, 0x01, 0x01, 0x01, 0, 16])
+  assert.deepEqual([...pkts[0].subarray(9, 12)], [0, 255, 42])
+  assert.equal(pkts[10][6], 160)
+  assert.equal(pkts[10][7], 7) // remaining 7 keys
+  assert.deepEqual([...pkts[11].subarray(0, 5)], [0x5d, 0xbc, 0x00, 0x01, 0x04]) // tail commit
+
+  const sent = []
+  const hid = {
+    devices: () => [{vendorId: 0x0b05, productId: 0x19b6, usagePage: 0xff31, path: 'asus-perkey'}],
+    HID: class {
+      write(){}
+      getFeatureReport(){
+        const b = Buffer.alloc(64)
+        b.set([0x5d, 0x05, 0x20, 0x31, 0x00, 0x20, 0, 0, 0, 0x03]) // PerKey = 0x03
+        return b
+      }
+      sendFeatureReport(b){ sent.push([b[0], b[1], b[2], b[4]]); return b.length }
+      close(){}
+    }
+  }
+  const found = scanAsusAura(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].layout, '0')
+  assert.equal(found[0].points.length, 178)
+  const drv = openAsusAura(found[0].path, hid, found[0].meta)
+  drv.send(frame)
+  assert.deepEqual(sent[0], [0x5d, 0xbc, 0x00, 0x00]) // PerKey init
+  assert.equal(sent.length, 13) // 1 init + 12 packets
+  assert.equal(drv.close().released, true)
+})
+
+test('MSI SteelSeries Per-Key 1038:1122 region packets and refresh report', () => {
+  assert.equal(matchesMsiPerKey({vendorId: 0x1038, productId: 0x1122, usagePage: 0xff00}), true)
+  const pkt = buildMsiPerKeyRegionPacket('alphanum', [[4, [10, 20, 30]], [5, [40, 50, 60]]])
+  assert.equal(pkt.length, 524)
+  assert.deepEqual([...pkt.subarray(0, 4)], [0x0e, 0x00, 0x2a, 0x00])
+  assert.deepEqual([...pkt.subarray(4, 16)], [10, 20, 30, 0, 0, 0, 0, 0, 0, 1, 0, 4])
+  assert.deepEqual([...pkt.subarray(522, 524)], [0x08, 0x39])
+  const ref = buildMsiPerKeyRefreshPacket()
+  assert.equal(ref.length, 64)
+  assert.equal(ref[0], 0x09)
+
+  const ops = []
+  const hid = {
+    devices: () => [{vendorId: 0x1038, productId: 0x1122, usagePage: 0xff00, path: 'msi-pk'}],
+    HID: class {
+      sendFeatureReport(b){ ops.push(['f', b.length, b[2]]); return b.length }
+      write(b){ ops.push(['w', b.length, b[0]]); return b.length }
+      close(){}
+    }
+  }
+  const found = scanMsi(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].driver, 'msi-steelseries-perkey')
+  assert.equal(found[0].points.length, msiPerKeyEntries.length)
+  const drv = openMsiPerKey('msi-pk', hid)
+  drv.send(msiPerKeyEntries.map(() => [25, 50, 75]))
+  assert.equal(ops.filter(o => o[0] === 'f').length, 4) // 4 regions
+  assert.deepEqual(ops.at(-1), ['w', 64, 0x09]) // refresh output report
+  assert.equal(drv.close({fallbackColor: [1, 2, 3]}).fallbackApplied, true)
+})
+
+test('Dell Alienware AlienFX v4 (187C) and Darfon v5 (0D62) packet protocols', () => {
+  assert.equal(matchesAlienwareV4({vendorId: 0x187c, productId: 0x0550, usagePage: 0xff00}), true)
+  assert.equal(matchesAlienwareV5({vendorId: 0x0d62, productId: 0xb500, usagePage: 0xff89, usage: 0x00cc}), true)
+
+  const v4Ctrl = buildAlienwareV4Control(3)
+  assert.equal(v4Ctrl.length, 34)
+  assert.deepEqual([...v4Ctrl.subarray(0, 7)], [0x00, 0x03, 0x21, 0x00, 0x03, 0xff, 0xff])
+  const v4Col = buildAlienwareV4SetOneColor([11, 22, 33], [2])
+  assert.deepEqual([...v4Col.subarray(0, 9)], [0x00, 0x03, 0x27, 11, 22, 33, 0x00, 1, 2])
+
+  const v5Pkts = buildAlienwareV5ColorPackets([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]])
+  assert.equal(v5Pkts.length, 1)
+  assert.equal(v5Pkts[0].length, 64)
+  assert.deepEqual([...v5Pkts[0].subarray(0, 12)], [0xcc, 0x8c, 0x02, 0x00, 1, 1, 2, 3, 2, 4, 5, 6])
+
+  const v4Writes = [], v5Writes = []
+  const hid = {
+    devices: () => [
+      {vendorId: 0x0d62, productId: 0xb500, usagePage: 0xff89, usage: 0x00cc, path: 'aw-v5'},
+      {vendorId: 0x187c, productId: 0x0550, usagePage: 0xff00, path: 'aw-v4'}
+    ],
+    HID: class {
+      constructor(p){ this.p = p }
+      sendFeatureReport(b){ v5Writes.push([b[0], b[1], b[2]]); return b.length }
+      write(b){ v4Writes.push([b[1], b[2], b[4]]); return b.length }
+      close(){}
+    }
+  }
+  const found = scanAlienware(hid)
+  assert.equal(found.length, 2)
+  assert.deepEqual(found.map(d => d.driver), ['alienware-v5', 'alienware-v4'])
+
+  const d5 = openAlienwareV5('aw-v5', hid)
+  d5.send([[10, 20, 30], [40, 50, 60], [70, 80, 90], [100, 110, 120]])
+  assert.deepEqual(v5Writes.at(-1), [0xcc, 0x8b, 0x01]) // COMMV5_update
+  assert.equal(d5.close().released, true)
+
+  const d4 = openAlienwareV4('aw-v4', hid)
+  d4.send([[10, 20, 30], [40, 50, 60], [70, 80, 90], [100, 110, 120]])
+  assert.deepEqual(v4Writes.at(-1), [0x03, 0x21, 0x03]) // Finish and play
+  assert.equal(d4.close().released, true)
+})
+
+test('ITE 8291r3 TongFang/XMG/Gigabyte per-key 6x21 row buffer and control reports', () => {
+  assert.equal(matchesIte8291({vendorId: 0x048d, productId: 0xce00, usagePage: 0xff89}), true)
+  assert.equal(matchesIte8291({vendorId: 0x048d, productId: 0xce00, usagePage: 0x01}), false)
+
+  const um = buildIte8291UserMode(50, false)
+  assert.deepEqual([...um], [0x00, 0x08, 0x02, 0x33, 0x00, 50, 0x00, 0x00, 0x00])
+
+  const row = Array.from({length: 21}, (_, c) => [c + 1, c + 30, c + 60])
+  const rb = buildIte8291RowBuffer(row)
+  assert.equal(rb.length, 66) // report ID 0 + 65-byte row payload
+  assert.equal(rb[2], 60) // blue col 0
+  assert.equal(rb[23], 30) // green col 0
+  assert.equal(rb[44], 1) // red col 0
+
+  const ctrl = [], rows = []
+  const hid = {
+    devices: () => [{vendorId: 0x048d, productId: 0x6004, usagePage: 0xff89, path: 'ite-8291'}],
+    HID: class {
+      sendFeatureReport(b){ ctrl.push(b[1]); return b.length }
+      write(b){ rows.push(b.length); return b.length }
+      close(){}
+    }
+  }
+  const found = scanIte8291(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].driver, 'ite8291-perkey')
+  assert.equal(found[0].points.length, ITE8291_LEDS)
+  const drv = openIte8291('ite-8291', hid)
+  drv.send(Array.from({length: ITE8291_LEDS}, () => [12, 34, 56]))
+  assert.deepEqual(ctrl, [0x08, 0x16, 0x16, 0x16, 0x16, 0x16, 0x16])
+  assert.equal(rows.length, 6)
+  assert.equal(drv.close().released, true)
+})
+
+test('Razer Blade 91-byte XOR-checksum HID static report', () => {
+  assert.equal(matchesRazerBlade({vendorId: 0x1532, productId: 0x0276, path: 'hid#vid_1532&pid_0276&mi_02#test'}), true)
+  assert.equal(matchesRazerBlade({vendorId: 0x1532, productId: 0x0276, path: 'hid#vid_1532&pid_0276&mi_00#test'}), false)
+
+  const rep = buildRazerStaticReport([120, 45, 210])
+  assert.equal(rep.length, 91)
+  assert.equal(rep[0], 0x00) // Report ID
+  assert.deepEqual([...rep.subarray(1, 13)], [0, 3, 0, 0, 0, 4, 3, 10, 6, 120, 45, 210])
+  let xor = 0
+  for(let i = 3; i <= 88; i++) xor ^= rep[i]
+  assert.equal(rep[89], xor)
+
+  const sent = []
+  const hid = {
+    devices: () => [{vendorId: 0x1532, productId: 0x0276, path: 'hid#vid_1532&pid_0276&mi_02#blade'}],
+    HID: class {
+      sendFeatureReport(b){ sent.push(b.length); return b.length }
+      getFeatureReport(){ return Buffer.alloc(91) }
+      close(){}
+    }
+  }
+  const found = scanRazerBlade(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].driver, 'razer-blade')
+  const drv = openRazerBlade(found[0].path, hid)
+  drv.send([[10, 20, 30]])
+  assert.equal(sent[0], 91)
+  assert.equal(drv.close({fallbackColor: [5, 5, 5]}).fallbackApplied, true)
 })

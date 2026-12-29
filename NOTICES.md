@@ -430,13 +430,33 @@ PrismFlow is licensed under **AGPL-3.0-only**. The native brand drivers under `d
 
 ### seerge/g-helper (GPL-3.0)
 - Source: https://github.com/seerge/g-helper (`app/USB/AsusHid.cs`, `app/USB/Aura.cs`)
-- Used in: `drivers/asus.js` (ASUS ROG / Strix / Zephyrus / Flow / TUF `0x0B05` Aura PID table, `AuraProbe` backlight-type detection, `0x5D` Direct mode `0xBC` and Static fallback `0xB3` reports).
+- Used in: `drivers/asus.js` (ASUS ROG / Strix / Zephyrus / Flow / TUF `0x0B05` Aura PID table, `AuraProbe` backlight-type detection, `0x5D` Direct mode `0xBC` for 1-zone, 4-zone, and 178-LED per-key matrices, plus Static fallback `0xB3`).
 - License: GNU General Public License v3.0.
 
 ### blue0x1/mystickeys (MIT)
 - Source: https://github.com/blue0x1/mystickeys (`mystickeys/backends.py`, `mystickeys/device.py`)
 - Used in: `drivers/msi.js` (MSI Mystic Light `0x1462` 4-zone 64-byte Feature Report protocol, motherboard PID exclusion `0x7B00..0x7FFF`, flash restore `0xB0`, and MSI SteelSeries `0x1770:0xFF00` 3-zone protocol).
 - License: MIT License (Copyright (c) blue0x1 and mystickeys contributors).
+
+### Askannz/msi-perkeyrgb (MIT)
+- Source: https://github.com/Askannz/msi-perkeyrgb (`msi_perkeyrgb/msiprotocol.py`, `protocol_data/keycodes.py`)
+- Used in: `drivers/msi.js` (MSI SteelSeries Per-Key `0x1038:0x1122` 4-region 524-byte feature reports and 64-byte `0x09` refresh packet).
+- License: MIT License (Copyright (c) Askannz and msi-perkeyrgb contributors).
+
+### T-Troll/alienfx-tools (MIT)
+- Source: https://github.com/T-Troll/alienfx-tools (`AlienRGB-SDK/AlienRGB_SDK/AlienRGB_SDK.cpp`, `alienrgb-controls.h`)
+- Used in: `drivers/alienware.js` (Dell Alienware / G-Series AlienFX API v4 `0x187C` 34-byte output protocol and Darfon API v5 `0x0D62` 64-byte `0xCC` feature protocol).
+- License: MIT License (Copyright (c) T-Troll and alienfx-tools contributors).
+
+### v4n6/itectl (MIT)
+- Source: https://github.com/v4n6/itectl (`pkg/ite8291/control.go`, `pkg/ite8291/device.go`)
+- Used in: `drivers/ite8291.js` (ITE 8291r3 `0x048D:0x6004/6006/6008/600B/CE00` 6×21 per-key UserEffect `0x33` control reports and 65-byte row buffers for TongFang, XMG, Eluktronics, Gigabyte, Tuxedo, System76, Maingear, Monster, Schenker, and Avell laptops).
+- License: MIT License (Copyright (c) v4n6 and itectl contributors).
+
+### AmirMDEV/razer-lighting-switch (MIT)
+- Source: https://github.com/AmirMDEV/razer-lighting-switch (`RazerHidClient.cs`)
+- Used in: `drivers/razer.js` (Razer Blade `0x1532` MI_02 90-byte XOR-checksummed HID static color feature report).
+- License: MIT License (Copyright (c) AmirMDEV and razer-lighting-switch contributors).
 
 ### aaronparayil/RaptorSense (GPL-3.0) & Order52/truesense (MIT)
 - Source: https://github.com/aaronparayil/RaptorSense (`src/RaptorSense.Core/Hardware/EneKeyboard.cs`, `Ph16Keyboard.cs`, `Layout/KeyMap.cs`) and https://github.com/Order52/truesense
