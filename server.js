@@ -1,8 +1,25 @@
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {makeBridge} from './hardware.js'
+import {makeOmen} from './omen.js'
 
 const bridge=makeBridge()
+const omen=makeOmen()
+process.on('exit',()=>omen.close())
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>process.exit())
+async function scan(){
+  let native,reason
+  try{native=omen.scan()}catch(e){reason=e.message}
+  try{
+    const devices=await bridge.scan()
+    if(native)devices.unshift(native)
+    if(!devices.length&&reason)throw Error(reason)
+    return devices
+  }catch(e){
+    if(native)return [native]
+    throw Error(reason||e.message)
+  }
+}
 const host='127.0.0.1:5173'
 const assets={
   '/fizz.js':'public/fizz.js',
@@ -38,8 +55,17 @@ createServer(async(req,res)=>{
       body+=chunk
       if(body.length>50000)throw Error('Frame too large')
     }
-    if(path==='/scan') res.end(JSON.stringify(await bridge.scan()))
-    else if(path==='/frame'){bridge.send(JSON.parse(body));res.end('{}')}
+    if(path==='/scan') res.end(JSON.stringify(await scan()))
+    else if(path==='/frame'){
+      const packet=JSON.parse(body)
+      if(omen.owns(packet.id))omen.send(packet)
+      else bridge.send(packet)
+      res.end('{}')
+    }
+    else if(path==='/stop'){
+      if(omen.owns(JSON.parse(body).id))omen.close()
+      res.end('{}')
+    }
     else res.writeHead(404).end()
   }catch(err){res.writeHead(400).end(JSON.stringify({error:err.message}))}
 }).listen(5173,'127.0.0.1',()=>console.log('PrismFlow  http://'+host))

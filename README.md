@@ -24,11 +24,21 @@ Search by effect name or filter the animated thumbnails by category. Use the exp
 
 ## Hardware support
 
+### HP OMEN on Windows
+
+Choose **Connect keyboard** and then **Stream to HP OMEN · 4 zones**. The native adapter uses the installed OMEN Lighting virtual HID device (0461:0003, Lighting page 0x59, four lamps). It requires neither OpenRGB nor BIOS permissions. Tested on the HyperX OMEN 16-am2xxx. Other models may expose different interfaces.
+
+Select Tidal wave to check continuous movement, then Outward ripple and press A or J in the focused tab. Use **Calibrate colors** below the controls if the colors differ. Pick what you see on the keyboard for each of the two tests. This corrects RGB channel permutations locally in your browser. It cannot repair mixed colors, reordered zones or competing lighting apps. If another controller overrides the effect, stop its keyboard animation first.
+
+Stop streaming returns the lamp array to autonomous mode. The exact previous color cannot be read back. Hiding or closing the tab also stops the stream, with a two-second server timeout for lost clients. A forced server termination can prevent cleanup. The optional command `node tools/omen-live.mjs` runs a real keyboard test using Chrome. The ordinary test suite uses mock hardware.
+
+### Other keyboards
+
 Run [OpenRGB](https://openrgb.org/) separately and start its SDK server on 127.0.0.1 port 6742. Check the [supported devices](https://openrgb.org/devices.html) and save your current lighting profile first. Close conflicting lighting controllers.
 
 Connect keyboard scans only. Selecting a Stream button requests custom mode and sends RGB frames at up to about 15 Hz. Pause holds the current frame. Stop streaming or hide the tab to stop updates. Reapply the previous profile in OpenRGB to restore lighting.
 
-Only OpenRGB keyboard controllers with LEDs are listed. Direct control must work in OpenRGB. The physical output follows the SDK LED count and matrix, falling back to linear order. The preview layout only changes the simulator. Matrix gaps, auxiliary LEDs and vendor-specific zone order may need calibration. No laptop model has been physically verified yet, including the HP OMEN 16-am2013dx. No native HP firmware writes are included.
+Only OpenRGB keyboard controllers with LEDs are listed. Direct control must work in OpenRGB. The physical output follows the SDK LED count and matrix, falling back to linear order. The preview layout only changes the simulator. Matrix gaps, auxiliary LEDs and vendor-specific zone order may need calibration. This path is independent of the native HP adapter.
 
 ## Development
 
@@ -45,3 +55,4 @@ Run `npm test` for engine and mocked SDK tests. With Chrome installed and the st
 ## License
 
 Project code uses AGPL-3.0-only. See LICENSE and NOTICES.md. Dependencies keep their upstream licenses. Review source provenance, compatibility and notice requirements before incorporating additional code. Keep the complete corresponding source available when distributing builds. This local development server is intended for loopback use only.
+

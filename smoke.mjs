@@ -81,6 +81,18 @@ for(const path of process.argv.slice(2)){
   await page.click('#play')
   assert.equal(await page.locator('video').evaluate(v=>v.paused),true)
 }
+// Simulate reversed red/blue channels without changing any hardware.
+await page.route('**/scan',r=>r.fulfill({json:[{id:'test',native:true,name:'HP OMEN',points:[[.125,.5],[.375,.5],[.625,.5],[.875,.5]]}]}))
+await page.route('**/frame',r=>r.fulfill({json:{}}))
+await page.route('**/stop',r=>r.fulfill({json:{}}))
+await page.click('#connect')
+await page.click('#list button')
+await page.click('#calibrate')
+await page.click('[data-color="2"]')
+await page.click('[data-color="1"]')
+assert.equal(await page.evaluate(()=>localStorage.getItem('omenRGB')),'[2,1,0]')
+await page.click('#connect')
+assert.ok(await page.isHidden('#calibrate'))
 await page.setViewportSize({width:390,height:844})
 assert.ok(await page.evaluate(()=>document.body.scrollWidth<=390))
 assert.deepEqual(errors,[])

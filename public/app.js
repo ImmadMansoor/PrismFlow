@@ -180,21 +180,51 @@ async function api(path,data={}){
   if(!res.ok)throw Error(value.error)
   return value
 }
+let order=[0,1,2],reading=[]
+try{
+  const saved=JSON.parse(localStorage.getItem('omenRGB'))
+  if(Array.isArray(saved)&&saved.slice().sort().join()==='0,1,2')order=saved
+}catch{}
+$('calibrate').onclick=()=>{
+  reading=[]
+  $('question').textContent='First test · What color is the keyboard?'
+  for(const b of $('answers').children)b.disabled=false
+  $('calibration').showModal()
+}
+for(const b of $('answers').children)b.onclick=()=>{
+  reading.push(Number(b.dataset.color))
+  b.disabled=true
+  if(reading.length===1){
+    $('question').textContent='Second test · What color is it now?'
+    return
+  }
+  order=[...reading,[0,1,2].find(v=>!reading.includes(v))]
+  try{localStorage.setItem('omenRGB',JSON.stringify(order))}catch{}
+  $('calibration').close()
+  $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
+}
 function output(d,msg){
+  $('calibrate').hidden=!d?.native
+  if(!d)$('calibration').close()
+  if(device?.native&&!d){
+    fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:device.id})}).catch(()=>{})
+  }
   device=d
+  if(d?.native)$('layout').value='4'
+  $('layout').disabled=!!d?.native
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
-  $('info').textContent=msg||(d?'Streaming to '+d.name+' · '+d.points.length+' LEDs':'Simulator only · Output stopped')
+  $('info').textContent=msg||(d?'Streaming to '+d.name:'Simulator only · Output stopped')
 }
 async function scan(){
   $('scan').disabled=true;$('list').replaceChildren()
-  $('message').textContent='Checking local SDK server…'
+  $('message').textContent='Checking OMEN Lighting and OpenRGB…'
   try{
     const devices=await api('scan')
-    $('message').textContent=devices.length?'Choose a keyboard to start streaming. The layout selector affects only the simulator.':'OpenRGB reported no keyboards with controllable LEDs.'
+    $('message').textContent=devices.length?'Choose a keyboard to start streaming.':'No compatible keyboard found.'
     for(const d of devices){
       const b=document.createElement('button')
-      b.textContent='Stream to '+d.name+' ('+d.points.length+' LEDs)'
-      b.onclick=()=>{output(d);$('devices').close()}
+      b.textContent='Stream to '+d.name+(d.native?'':' ('+d.points.length+' LEDs)')
+      b.onclick=()=>{output(d);$('devices').close();$('connect').blur();if(reactive(id))hit()}
       $('list').append(b)
     }
   }catch(e){$('message').textContent=e.message}
@@ -206,6 +236,7 @@ $('connect').onclick=()=>{
 }
 $('scan').onclick=scan
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&device)output(null)})
+window.addEventListener('pagehide',()=>{if(device)output(null)})
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const sky=$('atmosphere'),brush=sky.getContext('2d')
 let nextDraw=0,nextThumb=0
@@ -301,7 +332,12 @@ function tick(now){
   if(device&&!busy&&now-sent>=65){
     busy=true;sent=now
     const count=device.points.length
-    const colors=device.points.map(([x,y])=>color(x,y,count<=8?count:0))
+    const colors=device.points.map(([x,y])=>{
+      const rgb=color(x,y,count<=8?count:0)
+      if(!device.native)return rgb
+      if($('calibration').open)return reading.length?[0,180,0]:[180,0,0]
+      return order.map(i=>rgb[i])
+    })
     api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)
   }
 }

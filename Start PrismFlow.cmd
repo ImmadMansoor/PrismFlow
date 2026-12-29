@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-if not exist node_modules\openrgb-sdk (
+if not exist node_modules\node-hid (
   call npm.cmd ci --ignore-scripts
   if errorlevel 1 (
     pause
@@ -15,3 +15,4 @@ if not errorlevel 1 (
 start "" /b node -e "setTimeout(()=>require('child_process').execFile('explorer.exe',['http://127.0.0.1:5173']),1100)"
 node server.js
 pause
+
