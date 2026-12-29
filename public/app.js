@@ -1,4 +1,4 @@
-import {effects,field,zone,reactive,sequenceFrame} from './engine.js'
+import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler} from './engine.js'
 import {video,videoColor,importVideo} from './video.js'
 const $=id=>document.getElementById(id)
 const keys=[],codes=new Map()
@@ -11,8 +11,8 @@ const rows=[
 ]
 const special={Esc:'Escape',Caps:'CapsLock',Win:'MetaLeft',Ctrl:'ControlLeft',Del:'Delete','↑':'ArrowUp','↓':'ArrowDown','←':'ArrowLeft','→':'ArrowRight'}
 let t=0,last=0,painted=-100,sent=-100,hits=[],playing=true,id=0,palette,device,busy=false
-function hit(x=.5,y=.5){
-  hits.push({x,y,t})
+function hit(x=.5,y=.5,slot){
+  hits.push({x,y,t,slot})
   hits=hits.slice(-24)
   if(!playing) play(true)
 }
@@ -29,15 +29,16 @@ rows.forEach((row,j)=>{
     el.append(b)
     const x=(left+w/2)/15,y=(j+.5)/5
     left+=w
-    keys.push({b,x,y})
-    b.onclick=()=>{hit(x,y);b.blur()}
-    codes.set((special[label]||label).toLowerCase(),[x,y])
-    if(['Shift','Alt'].includes(label))codes.set(label+(x<.5?'Left':'Right'),[x,y])
+    const slot=omenZone(label,x)
+    keys.push({b,x,y,slot})
+    b.onclick=()=>{hit(x,y,slot);b.blur()}
+    codes.set((special[label]||label).toLowerCase(),[x,y,slot])
+    if(['Shift','Alt'].includes(label))codes.set(label+(x<.5?'Left':'Right'),[x,y,slot])
   }
 })
 document.addEventListener('keydown',e=>{
   if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||id===5||id===-1)return
-  const xy=codes.get(e.code)||codes.get(e.key===' '?'space':e.key.toLowerCase())
+  const xy=/^Numpad/.test(e.code)?[.95,.5,3]:codes.get(e.code)||codes.get(e.key===' '?'space':e.key.toLowerCase())
   if(xy){e.preventDefault();hit(...xy)}
 })
 function settings(){
@@ -57,6 +58,7 @@ function settings(){
   if(id===5)palette[255]=chroma(a).rgb()
 }
 function select(i,p){
+  if(checking)checkZones(false)
   id=i;hits=[];t=0
   const [name,,a,b]=effects[i]||['Video loop',null,'#ffffff','#000000']
   $('title').textContent=name
@@ -181,6 +183,20 @@ async function api(path,data={}){
   return value
 }
 let order=[0,1,2],reading=[]
+const verify=document.createElement('button')
+verify.textContent='Check zones'
+verify.hidden=true
+$('calibrate').before(verify)
+const reference=[[200,0,0],[0,200,0],[0,0,200],[150,150,150]]
+let checking=false
+function checkZones(on){
+  checking=on
+  verify.textContent=on?'Resume effect':'Check zones'
+  $('calibrate').hidden=on||!device?.native
+  if(device?.native)$('info').textContent=on?'QWER + ASDF red · Left green · Middle blue · Right white':'Streaming to '+device.name
+  if(!on&&device?.native&&reactive(id))hit()
+}
+verify.onclick=()=>checkZones(!checking)
 try{
   const saved=JSON.parse(localStorage.getItem('omenRGB'))
   if(Array.isArray(saved)&&saved.slice().sort().join()==='0,1,2')order=saved
@@ -204,13 +220,15 @@ for(const b of $('answers').children)b.onclick=()=>{
   $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
 }
 function output(d,msg){
+  verify.hidden=!d?.native
+  if(checking)checkZones(false)
   $('calibrate').hidden=!d?.native
   if(!d)$('calibration').close()
   if(device?.native&&!d){
     fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:device.id})}).catch(()=>{})
   }
   device=d
-  if(d?.native)$('layout').value='4'
+  if(d?.native)$('layout').value='omen'
   $('layout').disabled=!!d?.native
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
   $('info').textContent=msg||(d?'Streaming to '+d.name:'Simulator only · Output stopped')
@@ -306,7 +324,12 @@ function tick(now){
     nextThumb=now+110
   }
   hits=hits.filter(h=>t-h.t<2)
-  const n=+$('layout').value,lum=+$('brightness').value/100
+  const hp=$('layout').value==='omen'
+  const n=hp?4:+$('layout').value,lum=+$('brightness').value/100
+  const hpColors=checking?reference:hp?omenSampler(id,t,hits).map((v,i)=>{
+    const rgb=id===-1?videoColor(...omenPoints[i],.085):palette[Math.round(v*255)]
+    return rgb.map(c=>Math.round(c*lum))
+  }):null
   const frames=new Map()
   function color(x,y,count){
     if(!frames.has(count))frames.set(count,{
@@ -324,7 +347,8 @@ function tick(now){
     return rgb.map(c=>Math.round(c*lum))
   }
   const cache=new Map()
-  for(const {b,x,y} of keys){
+  for(const {b,x,y,slot} of keys){
+    if(hp){b.style.setProperty('--c','rgb('+hpColors[slot].join(',')+')');continue}
     const z=n?zone(x,n):null
     if(!n||!cache.has(z))cache.set(z,'rgb('+color(x,y,n).join(',')+')')
     b.style.setProperty('--c',cache.get(z))
@@ -332,9 +356,9 @@ function tick(now){
   if(device&&!busy&&now-sent>=65){
     busy=true;sent=now
     const count=device.points.length
-    const colors=device.points.map(([x,y])=>{
-      const rgb=color(x,y,count<=8?count:0)
-      if(!device.native)return rgb
+    const colors=device.points.map(([x,y],slot)=>{
+      if(!device.native)return color(x,y,count<=8?count:0)
+      const rgb=hpColors[slot]
       if($('calibration').open)return reading.length?[0,180,0]:[180,0,0]
       return order.map(i=>rgb[i])
     })
@@ -345,3 +369,4 @@ select(0)
 drawThumbs(.55,true)
 new ResizeObserver(()=>{nextDraw=0}).observe(sky)
 tick(performance.now())
+

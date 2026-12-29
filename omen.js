@@ -1,5 +1,6 @@
 import {createRequire} from 'node:module'
 import {randomUUID} from 'node:crypto'
+import {omenPoints} from './public/engine.js'
 const require=createRequire(import.meta.url)
 
 // HID Lighting and Illumination page. Protocol references in NOTICES.md.
@@ -47,7 +48,7 @@ export function makeOmen(provider){
       const a=Buffer.from(handle.getFeatureReport(1,51))
       if(a.length!==51||a[0]!==1||a.readUInt16LE(1)!==4||a.readUInt32LE(15)!==1||
         a.readUInt32LE(19)>65000)throw Error('Unsupported OMEN lighting profile')
-      current={id:randomUUID(),name:'HP OMEN · 4 zones',native:true,points:[.125,.375,.625,.875].map(x=>[x,.5])}
+      current={id:randomUUID(),name:'HP OMEN · 4 zones',native:true,points:omenPoints}
       return current
     }catch(e){close();throw e}
   }

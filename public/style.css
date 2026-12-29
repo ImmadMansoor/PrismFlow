@@ -93,3 +93,4 @@ dialog form{float:right}dialog form button{padding:4px 10px;font-size:18px}p{lin
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 
+footer{flex-wrap:wrap}footer button{font-size:12px;min-height:32px;padding:4px 10px}

@@ -1,6 +1,25 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {makeOmen,frame,matches} from '../omen.js'
+import {omenZone,omenSampler,omenPoints,effects} from '../public/engine.js'
+
+test('OMEN gaming block and surrounds match the physical report order',()=>{
+  for(const label of 'QWERASDF')assert.equal(omenZone(label,.2),0)
+  for(const label of '12345TGBZXCV')assert.equal(omenZone(label,.4),1)
+  assert.equal(omenZone('J',.55),2)
+  assert.equal(omenZone('Enter',.93),3)
+  for(const [slot,[x,y]] of omenPoints.entries()){
+    const f=omenSampler(6,0,[{x,y,t:0,slot}])
+    assert.equal(f.indexOf(Math.max(...f)),slot)
+  }
+})
+test('all effects produce four finite OMEN intensities',()=>{
+  for(const id of effects.keys())for(let i=0;i<35;i++){
+    const f=omenSampler(id,i/15,[{x:.23,y:.3,slot:0,t:0}])
+    assert.equal(f.length,4)
+    assert.ok(f.every(v=>v>=0&&v<=1))
+  }
+})
 
 const profile={usagePage:89,usage:1,vendorId:1121,productId:3,path:'abc#HID_DEVICE_SYSTEM_VHF#test'}
 const colors=[[1,2,3],[5,6,7],[9,10,11],[13,14,255]]

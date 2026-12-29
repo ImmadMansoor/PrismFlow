@@ -24,6 +24,27 @@ export const effects=[
 ]
 export const reactive=id=>id===1||(id>=6&&id<=13)
 
+// Hardware report order observed on the OMEN 16-am2xxx. X positions are
+// normalized to the compact preview. The gaming cluster overlaps the left.
+export const omenPoints=[[.19,.4],[.105,.76],[.54,.5],[.875,.5]]
+export function omenZone(label,x){
+  if(/^[QWERASDF]$/.test(label))return 0
+  if(/^[12345TGBZXCV]$/.test(label)||['Tab','Caps','Esc','Win','Ctrl'].includes(label))return 1
+  if(label==='Space'||['-','[',"'",';','/','.'].includes(label))return 2
+  if(['=',']','Enter','Backspace','Fn','Del','↑','↓','←','→'].includes(label))return 3
+  return x<.348?1:x<.79?2:3
+}
+export function omenSampler(id,t,hits){
+  const projected=hits.map(h=>{
+    const [x,y]=omenPoints[h.slot??omenZone('',h.x)]
+    return {x,y,t:h.t}
+  })
+  const sequence=sequenceFrame(id,t,4)
+  // Traverse the left region before the inset, then center and right.
+  return omenPoints.map(([x,y],slot)=>field(id,x,y,t,projected,
+    sequence?()=>sequence([.375,.125,.625,.875][slot]):null))
+}
+
 // One fizz-rgb frame per layout, shared across all keys. Preserve the
 // 14-column wave convention, but step directly between zones on small boards.
 export function sequenceFrame(id,t,count){

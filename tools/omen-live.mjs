@@ -12,7 +12,7 @@ try{
   await page.goto('http://127.0.0.1:5173/')
   await page.click('#connect')
   await page.locator('#list button').filter({hasText:'HP OMEN'}).click()
-  assert.equal(await page.inputValue('#layout'),'4')
+  assert.equal(await page.inputValue('#layout'),'omen')
   await page.waitForTimeout(3300)
   console.log('Tidal wave',frames)
   const first=frames
@@ -27,3 +27,4 @@ try{
   console.log('Ripple frames',frames-first,'failed',failed)
   assert.ok(first>0&&frames>first&&failed===0)
 }finally{await browser.close()}
+

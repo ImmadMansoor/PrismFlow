@@ -15,7 +15,7 @@ Visit http://127.0.0.1:5173 and keep the server running. Ctrl+C stops the server
 
 Search by effect name or filter the animated thumbnails by category. Use the expand button beside the layout selector for a distraction-free preview. Press Escape to return. Swap the two colors with the arrow button. The background follows the selected palette. The system reduced-motion preference freezes decorative waves and thumbnails while keeping the keyboard preview interactive.
 
-- Choose a simulated layout. Four zones are the default. These are equal-width regions of a compact reference keyboard, not a measured map of a particular laptop.
+- Choose a simulated layout. Generic four-zone mode divides the board evenly. The OMEN 4 zones profile separates QWER and ASDF from the surrounding keys. The compact preview approximates the laptop's remaining boundaries. Physical numpad presses trigger the right zone.
 - Select Ripple, then click or type on the preview. Key positions are processed in the focused page only. No global keyboard hook, text logging or remote service is used.
 - Save and open versioned JSON presets for all 20 effects. Presets omit the hardware layout so they can be reused. The first six preset IDs remain compatible with v0.1.
 - Filter by Reactive, Sequences or Ambient. Reactive previews play once on selection. Click Trigger or tap the preview to replay. Compare Outward ripple, Inward ripple and Echo rings. Slash sweeps diagonally toward the longer side. A single zone can only pulse, and four zones flatten vertical detail.
@@ -25,6 +25,12 @@ Search by effect name or filter the animated thumbnails by category. Use the exp
 ## Hardware support
 
 ### HP OMEN on Windows
+
+If a rainbow keeps overwriting the selected effect, open OMEN Gaming Hub → HyperX OMEN 16 → Lighting → Proceed with basic lighting. Leave the backlight enabled and select static lighting. This removes this device from Light Studio until you reassign it. To reverse the change after stopping PrismFlow, choose Configure with OMEN Light Studio on the same page.
+
+Select **Check zones** while connected to hold the reference colors until you select **Resume effect**. Expect red on QWER and ASDF, green around them, blue in the middle and white at the right.
+
+The HP profile uses the report order gaming cluster, left surround, middle, right. The same computed colors drive the preview and the HID output. The zone centers are approximate. Native mode selects the OMEN layout automatically.
 
 Choose **Connect keyboard** and then **Stream to HP OMEN · 4 zones**. The native adapter uses the installed OMEN Lighting virtual HID device (0461:0003, Lighting page 0x59, four lamps). It requires neither OpenRGB nor BIOS permissions. Tested on the HyperX OMEN 16-am2xxx. Other models may expose different interfaces.
 
@@ -55,4 +61,5 @@ Run `npm test` for engine and mocked SDK tests. With Chrome installed and the st
 ## License
 
 Project code uses AGPL-3.0-only. See LICENSE and NOTICES.md. Dependencies keep their upstream licenses. Review source provenance, compatibility and notice requirements before incorporating additional code. Keep the complete corresponding source available when distributing builds. This local development server is intended for loopback use only.
+
 
