@@ -6,7 +6,7 @@
 <body><header><div class="brand"><svg width="35" height="35" viewBox="0 0 36 36" fill="none" stroke-width="4" stroke-linejoin="round"><path d="M3 29L17 5L31 29H14L19 20" stroke="#70f2d1"/><path d="M7 32L18 13" stroke="#8a8bff"/></svg>PrismFlow</div>
 <button id="connect"><i data-lucide="plug"></i><span id="status">Connect keyboard</span></button></header>
 <main><div class="heading"><h1>Lighting studio</h1><div class="actions"><button id="load"><i data-lucide="folder-open"></i>Open preset</button><input hidden type="file" id="preset" accept=".json"><button class="primary" id="save"><i data-lucide="download"></i>Save preset</button></div></div>
-<div class="workspace"><aside><h2>Effects</h2><div id="effects"></div>
+<div class="workspace"><aside><h2>Effects <small>20</small></h2><select id="group" aria-label="Filter effects"><option value="all">All effects</option><option value="reactive">Reactive</option><option value="sequence">Sequences</option><option value="ambient">Ambient</option></select><div id="effects"></div>
 <button id="import"><i data-lucide="video"></i>Import video</button><input id="file" type="file" hidden accept="video/*"></aside>
 <section class="stage"><div class="bar"><h2><span class="dot"></span><span id="mode">Live preview</span></h2><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="4" selected>4 zones</option><option value="3">3 zones</option><option value="1">Single zone</option></select></div>
 <div class="desk"><div id="keyboard"></div></div>

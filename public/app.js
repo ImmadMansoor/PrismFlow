@@ -1,4 +1,4 @@
-import {effects,field,zone} from './engine.js'
+import {effects,field,zone,reactive,sequenceFrame} from './engine.js'
 import {video,videoColor,importVideo} from './video.js'
 const $=id=>document.getElementById(id)
 const keys=[],codes=new Map()
@@ -36,7 +36,7 @@ rows.forEach((row,j)=>{
   }
 })
 document.addEventListener('keydown',e=>{
-  if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||id>=5)return
+  if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||id===5||id===-1)return
   const xy=codes.get(e.code)||codes.get(e.key===' '?'space':e.key.toLowerCase())
   if(xy){e.preventDefault();hit(...xy)}
 })
@@ -54,16 +54,17 @@ function select(i,p){
   $('title').textContent=name
   $('first').value=p?.a||a;$('second').value=p?.b||b
   $('speed').value=p?.speed??100;$('brightness').value=p?.brightness??85
-  $('colors').style.visibility=i===6?'hidden':'visible'
+  $('colors').style.visibility=i===-1?'hidden':'visible'
   $('second').disabled=i===5
-  $('save').disabled=i===6
-  $('burst').disabled=i>=5
-  $('hint').textContent=i===6?'Local video · Looping sampled colors':i===5?'Static color · Adjust the first swatch':'Type or click a key to trigger a wave'
+  $('save').disabled=i===-1
+  $('burst').disabled=i===5||i===-1
+  $('hint').textContent=i===-1?'Local video · Looping sampled colors':i===5?'Static color · Adjust the first swatch':reactive(i)?'Type or click a key to trigger the effect':'Type or click a key to trigger a wave'
   Array.from($('effects').children).forEach((b,j)=>b.classList.toggle('active',i===j))
-  $('import').classList.toggle('active',i===6)
+  $('import').classList.toggle('active',i===-1)
+  if(p){$("group").value="all";filterEffects();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
-  if(i===1)hit()
-  if(i===6)video.currentTime=0
+  if(reactive(i))hit()
+  if(i===-1)video.currentTime=0
   play(true)
 }
 effects.forEach(([name,icon,a,b],i)=>{
@@ -72,9 +73,18 @@ effects.forEach(([name,icon,a,b],i)=>{
   btn.onclick=()=>{select(i);btn.blur()}
   $('effects').append(btn)
 })
+function filterEffects(){
+  const group=$('group').value
+  $('effects').scrollTop=0
+  for(const [i,b] of [...$('effects').children].entries()){
+    const category=reactive(i)?'reactive':effects[i][4]?'sequence':'ambient'
+    b.hidden=group!=='all'&&group!==category
+  }
+}
+$('group').onchange=()=>{filterEffects();$('group').blur()}
 function play(run){
   playing=run
-  if(id===6&&run)video.play().catch(()=>{});else video.pause()
+  if(id===-1&&run)video.play().catch(()=>{});else video.pause()
   $('play').innerHTML='<i data-lucide="'+(run?'pause':'play')+'"></i>'
   $('play').setAttribute('aria-label',run?'Pause preview':'Play preview')
   $('mode').textContent=run?'Live preview':'Paused'
@@ -88,8 +98,8 @@ $('burst').onclick=()=>hit()
 $('import').onclick=()=>$('file').click()
 $('file').onchange=e=>{
   const f=e.target.files[0];if(!f)return
-  if(id===6)select(0)
-  importVideo(f,()=>select(6));e.target.value=''
+  if(id===-1)select(0)
+  importVideo(f,()=>select(-1));e.target.value=''
 }
 $('save').onclick=()=>{
   const preset={version:1,id,a:$('first').value,b:$('second').value,speed:+$('speed').value,brightness:+$('brightness').value}
@@ -150,13 +160,18 @@ function tick(now){
   painted=now
   hits=hits.filter(h=>t-h.t<2)
   const n=+$('layout').value,lum=+$('brightness').value/100
+  const frames=new Map()
   function color(x,y,count){
+    if(!frames.has(count))frames.set(count,{
+      sequence:sequenceFrame(id,t,count),
+      mapped:count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits
+    })
     if(count){x=zone(x,count);y=.5}
     let rgb
-    if(id===6)rgb=videoColor(x,y,count?1/count:1/15)
+    if(id===-1)rgb=videoColor(x,y,count?1/count:1/15)
     else {
-      const mapped=count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits
-      const val=field(id,x,y,t,mapped)
+      const {mapped,sequence}=frames.get(count)
+      const val=field(id,x,y,t,mapped,sequence)
       rgb=palette[Math.round(val*255)]
     }
     return rgb.map(c=>Math.round(c*lum))

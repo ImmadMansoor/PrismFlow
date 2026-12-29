@@ -15,7 +15,9 @@ Visit http://127.0.0.1:5173 and keep the server running. Ctrl+C stops the server
 
 - Choose a simulated layout. Four zones are the default. These are equal-width regions of a compact reference keyboard, not a measured map of a particular laptop.
 - Select Ripple, then click or type on the preview. Key positions are processed in the focused page only. No global keyboard hook, text logging or remote service is used.
-- Save and open versioned JSON presets for the six built-in effects. Presets omit the hardware layout so they can be reused.
+- Save and open versioned JSON presets for all 20 effects. Presets omit the hardware layout so they can be reused. The first six preset IDs remain compatible with v0.1.
+- Filter by Reactive, Sequences or Ambient. Reactive previews play once on selection. Click Trigger or tap the preview to replay. Compare Outward ripple, Inward ripple and Echo rings. Slash sweeps diagonally toward the longer side. A single zone can only pulse, and four zones flatten vertical detail.
+- The sequence engine and ring profile are adapted from [fizz-rgb](https://github.com/MrSchrodingers/fizz-rgb) under MIT. See public/fizz.js and NOTICES.md.
 - For video, use Import video and scrub to a clear frame. Click the keyboard corners starting at Esc, then top right, bottom right and bottom left in keyboard order. Preview video loops the whole clip and samples it locally through a perspective transform. Use a steady shot with no cuts. Reflections, hands and camera motion appear in the colors. This does not infer triggers, isolate LEDs or save the video as a JSON preset.
 
 ## Hardware support
@@ -27,6 +29,8 @@ Connect keyboard scans only. Selecting a Stream button requests custom mode and 
 Only OpenRGB keyboard controllers with LEDs are listed. Direct control must work in OpenRGB. The physical output follows the SDK LED count and matrix, falling back to linear order. The preview layout only changes the simulator. Matrix gaps, auxiliary LEDs and vendor-specific zone order may need calibration. No laptop model has been physically verified yet, including the HP OMEN 16-am2013dx. No native HP firmware writes are included.
 
 ## Development
+
+The optional Windows diagnostic `tools/Read-OmenLighting.ps1` uses the keyboard color table query documented in [OmenMon](https://github.com/OmenMon/OmenMon/tree/main/Hardware). It is separate from the studio and never writes settings. Windows denied access on the development laptop, so the response parser remains unverified.
 
 Run `npm test` for engine and mocked SDK tests. With Chrome installed and the studio running, run `node smoke.mjs` for browser tests. Optionally append local MP4 paths to exercise sampling with approximate corners. The script captures a local studio.png before opening any files. Recordings and screenshots are excluded from Git.
 

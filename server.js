@@ -5,6 +5,7 @@ import {makeBridge} from './hardware.js'
 const bridge=makeBridge()
 const host='127.0.0.1:5173'
 const assets={
+  '/fizz.js':'public/fizz.js',
   '/perspective.js':'node_modules/perspective-transform/dist/perspective-transform.js',
   '/':'public/index.html','/app.js':'public/app.js','/style.css':'public/style.css',
   '/engine.js':'public/engine.js','/video.js':'public/video.js',
