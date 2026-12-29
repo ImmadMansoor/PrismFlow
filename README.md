@@ -13,6 +13,8 @@ npm start
 
 Visit http://127.0.0.1:5173 and keep the server running. Ctrl+C stops the server.
 
+Search by effect name or filter the animated thumbnails by category. Use the expand button beside the layout selector for a distraction-free preview. Press Escape to return. Swap the two colors with the arrow button. The background follows the selected palette. The system reduced-motion preference freezes decorative waves and thumbnails while keeping the keyboard preview interactive.
+
 - Choose a simulated layout. Four zones are the default. These are equal-width regions of a compact reference keyboard, not a measured map of a particular laptop.
 - Select Ripple, then click or type on the preview. Key positions are processed in the focused page only. No global keyboard hook, text logging or remote service is used.
 - Save and open versioned JSON presets for all 20 effects. Presets omit the hardware layout so they can be reused. The first six preset IDs remain compatible with v0.1.

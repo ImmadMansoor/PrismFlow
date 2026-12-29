@@ -3,21 +3,30 @@
 <title>PrismFlow · Lighting studio</title><link rel="stylesheet" href="/style.css">
 <script src="/icons.js"></script><script src="/color.js"></script><script src="/perspective.js"></script>
 <script type="module" src="/app.js"></script></head>
-<body><header><div class="brand"><svg width="35" height="35" viewBox="0 0 36 36" fill="none" stroke-width="4" stroke-linejoin="round"><path d="M3 29L17 5L31 29H14L19 20" stroke="#70f2d1"/><path d="M7 32L18 13" stroke="#8a8bff"/></svg>PrismFlow</div>
-<button id="connect"><i data-lucide="plug"></i><span id="status">Connect keyboard</span></button></header>
-<main><div class="heading"><h1>Lighting studio</h1><div class="actions"><button id="load"><i data-lucide="folder-open"></i>Open preset</button><input hidden type="file" id="preset" accept=".json"><button class="primary" id="save"><i data-lucide="download"></i>Save preset</button></div></div>
-<div class="workspace"><aside><h2>Effects <small>20</small></h2><select id="group" aria-label="Filter effects"><option value="all">All effects</option><option value="reactive">Reactive</option><option value="sequence">Sequences</option><option value="ambient">Ambient</option></select><div id="effects"></div>
+<body>
+<header>
+<div class="brand"><svg width="39" height="36" viewBox="0 0 40 36" fill="none" stroke-width="4.3" stroke-linecap="round"><path d="M3 22 Q10 4 19 14 T36 9" stroke="#64ecfc"/><path d="M4 28 Q11 10 20 20 T37 15" stroke="#6999ff"/><path d="M6 34 Q13 16 22 26 T38 21" stroke="#aa86ff"/></svg>PrismFlow</div>
+<div class="actions"><button id="load" aria-label="Open preset" title="Open preset"><i data-lucide="folder-open"></i><span>Open preset</span></button><input hidden type="file" id="preset" accept=".json"><button id="save" aria-label="Save preset" title="Save preset"><i data-lucide="download"></i><span>Save preset</span></button>
+<button id="connect" class="primary"><i data-lucide="plug"></i><span id="status">Connect keyboard</span></button></div></header>
+<main>
+<aside><h2>Effects <small>20</small></h2>
+<div class="filters"><label class="search"><i data-lucide="search"></i><input type="search" placeholder="Search effects" aria-label="Search effects" id="search"></label>
+<select id="group" aria-label="Filter effects"><option value="all">All effects</option><option value="reactive">Reactive</option><option value="sequence">Sequences</option><option value="ambient">Ambient</option></select></div>
+<div id="effects"></div><div id="empty" hidden>No matches. <button id="clearSearch">Clear filters</button></div>
 <button id="import"><i data-lucide="video"></i>Import video</button><input id="file" type="file" hidden accept="video/*"></aside>
-<section class="stage"><div class="bar"><h2><span class="dot"></span><span id="mode">Live preview</span></h2><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="4" selected>4 zones</option><option value="3">3 zones</option><option value="1">Single zone</option></select></div>
+<div class="workspace">
+<section class="stage"><canvas id="atmosphere" aria-hidden="true"></canvas>
+<div class="bar"><div><div class="live"><span class="dot"></span><span id="mode">Live preview</span></div><h1 id="title">Tidal wave</h1></div>
+<div class="actions"><label class="layout"><i data-lucide="keyboard"></i><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="4" selected>4 zones</option><option value="3">3 zones</option><option value="1">Single zone</option></select></label><button id="expand" aria-label="Expand preview" title="Expand preview"><i data-lucide="maximize"></i></button></div></div>
 <div class="desk"><div id="keyboard"></div></div>
-<div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint">Type or click a key to trigger a wave</span><button id="burst"><i data-lucide="zap"></i>Trigger</button></div></section>
-<section class="config"><div class="bar"><h2 id="title">Tidal wave</h2><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div>
-<div class="controls"><div id="colors"><label>Colors</label><div class="swatches"><input aria-label="Primary color" type="color" id="first"><input aria-label="Secondary color" type="color" id="second"></div></div>
-<div><label for="speed">Speed <output id="rate"></output></label><input type="range" id="speed" min="25" max="200" step="5" value="100"></div>
-<div><label for="brightness">Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
-</div></section></div>
+<div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint"></span><button id="burst"><i data-lucide="zap"></i>Trigger</button></div></section>
+<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div>
+<div class="controls"><div id="colors"><div class="caption">Colors</div><div class="swatches"><label><input aria-label="Primary color" type="color" id="first"><span id="hexA"></span></label><button id="swap" aria-label="Swap colors" title="Swap colors"><i data-lucide="arrow-left-right"></i></button><label><input aria-label="Secondary color" type="color" id="second"><span id="hexB"></span></label></div></div>
+<div><label for="speed"><i data-lucide="gauge"></i>Speed <output id="rate"></output></label><input type="range" id="speed" min="25" max="200" step="5" value="100"></div>
+<div><label for="brightness"><i data-lucide="sun"></i>Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
+</div></section>
 <footer><span id="info">Simulator only · No device connected</span><a href="/license" target="_blank">AGPL-3.0</a> <a href="/notices" target="_blank">Credits</a></footer>
-</main>
-<dialog id="devices"><form method="dialog"><button aria-label="Close">×</button></form><h2>OpenRGB keyboards</h2><p id="message"></p><div id="list"></div><p>Streaming uses the keyboard’s direct mode while this tab is visible. Stopping leaves the last frame on the device. Reapply your previous profile in OpenRGB.</p><button id="scan">Scan again</button></dialog>
+</div></main><dialog id="devices"><form method="dialog"><button aria-label="Close">×</button></form><h2>OpenRGB keyboards</h2><p id="message"></p><div id="list"></div><p>Streaming uses the keyboard’s direct mode while this tab is visible. Stopping leaves the last frame on the device. Reapply your previous profile in OpenRGB.</p><button id="scan">Scan again</button></dialog>
 <dialog id="crop"><form method="dialog"><button aria-label="Close">×</button></form><h2>Map the keyboard</h2><p id="step"></p><canvas id="corners"></canvas><video muted playsinline loop hidden></video><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Video position"><div class="actions"><button id="clear">Start over</button><button class="primary" id="use" disabled>Preview video</button></div></dialog>
 </body></html>
+

@@ -45,6 +45,14 @@ function settings(){
   $('level').value=$('brightness').value+'%'
   video.playbackRate=+$('speed').value/100
   const a=$('first').value,b=$('second').value
+  $('hexA').textContent=a.toUpperCase()
+  $('hexB').textContent=b.toUpperCase()
+  document.body.style.setProperty('--a',a)
+  for(const key of ['speed','brightness']){
+    const slider=$(key)
+    slider.style.setProperty('--fill',100*(slider.value-slider.min)/(slider.max-slider.min)+'%')
+  }
+  nextDraw=0
   palette=chroma.scale(['#030411',b,a,chroma.mix(a,'white',.48)]).domain([0,.38,.83,1]).colors(256,'rgb')
   if(id===5)palette[255]=chroma(a).rgb()
 }
@@ -56,34 +64,80 @@ function select(i,p){
   $('speed').value=p?.speed??100;$('brightness').value=p?.brightness??85
   $('colors').style.visibility=i===-1?'hidden':'visible'
   $('second').disabled=i===5
+  $('swap').disabled=i===5
   $('save').disabled=i===-1
   $('burst').disabled=i===5||i===-1
   $('hint').textContent=i===-1?'Local video · Looping sampled colors':i===5?'Static color · Adjust the first swatch':reactive(i)?'Type or click a key to trigger the effect':'Type or click a key to trigger a wave'
-  Array.from($('effects').children).forEach((b,j)=>b.classList.toggle('active',i===j))
+  Array.from($('effects').children).forEach((b,j)=>{
+    b.classList.toggle('active',i===j)
+    b.setAttribute('aria-pressed',String(i===j))
+  })
   $('import').classList.toggle('active',i===-1)
-  if(p){$("group").value="all";filterEffects();$("effects").children[i].scrollIntoView({block:"nearest"})}
+  if(p){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
   if(reactive(i))hit()
   if(i===-1)video.currentTime=0
   play(true)
 }
-effects.forEach(([name,icon,a,b],i)=>{
+const thumbnails=[]
+const visible=new Set()
+const observe=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(isIntersecting)visible.add(target)
+    else visible.delete(target)
+  }
+},{root:$('effects')})
+effects.forEach(([name,,a,b],i)=>{
   const btn=document.createElement('button')
-  btn.innerHTML='<b style="background:linear-gradient(140deg,'+a+'40,'+b+'33);color:'+a+'"><i data-lucide="'+icon+'"></i></b>'+name
+  const canvas=document.createElement('canvas')
+  canvas.width=120;canvas.height=80
+  canvas.setAttribute('aria-hidden','true')
+  thumbnails.push({canvas,ctx:canvas.getContext('2d'),colors:chroma.scale(['#0a0b18',b,a]).colors(64)})
+  btn.append(canvas,document.createTextNode(name))
   btn.onclick=()=>{select(i);btn.blur()}
   $('effects').append(btn)
+  observe.observe(canvas)
 })
 function filterEffects(){
   const group=$('group').value
+  const query=$('search').value.trim().toLowerCase()
   $('effects').scrollTop=0
   for(const [i,b] of [...$('effects').children].entries()){
     const category=reactive(i)?'reactive':effects[i][4]?'sequence':'ambient'
-    b.hidden=group!=='all'&&group!==category
+    b.hidden=(group!=='all'&&group!==category)||!b.textContent.toLowerCase().includes(query)
   }
+  $('empty').hidden=!!$('effects').querySelector('button:not([hidden])')
 }
+function clearFilters(){
+  $('group').value='all';$('search').value='';filterEffects()
+}
+$('clearSearch').onclick=clearFilters
+$('search').oninput=filterEffects
+$('swap').onclick=()=>{
+  const a=$('first').value
+  $('first').value=$('second').value
+  $('second').value=a
+  settings()
+}
+function expand(){
+  const full=document.body.classList.toggle('focus')
+  for(const el of document.querySelectorAll('header,aside,.config,footer'))el.inert=full
+  const btn=$('expand')
+  btn.title=full?'Exit expanded preview':'Expand preview'
+  btn.setAttribute('aria-label',btn.title)
+  btn.innerHTML='<i data-lucide="'+(full?'minimize':'maximize')+'"></i>'
+  lucide.createIcons()
+  btn.focus({preventScroll:true})
+  nextDraw=0
+}
+$('expand').onclick=expand
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&document.body.classList.contains('focus'))expand()
+})
 $('group').onchange=()=>{filterEffects();$('group').blur()}
 function play(run){
   playing=run
+  document.body.classList.toggle('paused',!run)
   if(id===-1&&run)video.play().catch(()=>{});else video.pause()
   $('play').innerHTML='<i data-lucide="'+(run?'pause':'play')+'"></i>'
   $('play').setAttribute('aria-label',run?'Pause preview':'Play preview')
@@ -152,12 +206,74 @@ $('connect').onclick=()=>{
 }
 $('scan').onclick=scan
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&device)output(null)})
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+const sky=$('atmosphere'),brush=sky.getContext('2d')
+let nextDraw=0,nextThumb=0
+function drawBackdrop(clock){
+  const w=Math.min(1440,Math.round(sky.clientWidth*1.2))
+  const h=Math.round(sky.clientHeight*w/sky.clientWidth)
+  if(!w||!h)return
+  if(sky.width!==w||sky.height!==h){sky.width=w;sky.height=h}
+  brush.clearRect(0,0,w,h)
+  const a=$('first').value,b=id===5?a:$('second').value
+  const gradient=brush.createLinearGradient(0,0,w,0)
+  gradient.addColorStop(0,a);gradient.addColorStop(.43,b);gradient.addColorStop(.73,b);gradient.addColorStop(1,a)
+  brush.globalAlpha=.19
+  for(const [x,y,col] of [[.08,.45,a],[.77,.52,b],[.98,.64,a]]){
+    const glow=brush.createRadialGradient(w*x,y*h,0,w*x,y*h,h*.59)
+    glow.addColorStop(0,col);glow.addColorStop(1,col+'00')
+    brush.fillStyle=glow;brush.fillRect(0,0,w,h)
+  }
+  brush.strokeStyle=gradient
+  brush.globalCompositeOperation='lighter'
+  for(let side of [1,-1]){
+    for(let line=0;line<45;line++){
+      const u=line/44
+      brush.beginPath()
+      for(let p=0;p<=120;p++){
+        const x=p/120
+        const wave=Math.sin(x*8+clock*.42+u*1.65+side)*.092+
+          Math.sin(x*14-clock*.32+u*2.5)*.048
+        const y=.52+side*(.195+(u-.5)*.15+wave)
+        brush.lineTo(x*w,y*h)
+      }
+      brush.lineWidth=line%9===0?1.5:.8
+      brush.globalAlpha=.035+.22*(1-u)**2
+      brush.stroke()
+    }
+  }
+  brush.globalCompositeOperation='source-over'
+  brush.globalAlpha=1
+}
+function drawThumbs(clock,initial=false){
+  thumbnails.forEach(({canvas,ctx,colors},i)=>{
+    if(!initial&&!visible.has(canvas))return
+    const time=reactive(i) ? .09+(clock*.49)% .73 : clock
+    const sequence=sequenceFrame(i,time,0)
+    const hits=reactive(i)?[{x:.5,y:.5,t:0}]:[]
+    ctx.fillStyle='#090a14'
+    ctx.fillRect(0,0,120,80)
+    for(let y=0;y<10;y++)for(let x=0;x<15;x++){
+      const v=field(i,(x+.5)/15,(y+.5)/10,time,hits,sequence)
+      ctx.fillStyle=colors[Math.round(v*63)]
+      ctx.fillRect(x*8+1,y*8+1,6,6)
+    }
+  })
+}
 function tick(now){
   requestAnimationFrame(tick)
   if(playing)t+=Math.min(100,now-last)*$('speed').value/100000
   last=now
   if(now-painted<30)return
   painted=now
+  if(nextDraw===0 || (now>=nextDraw && playing && !reduced.matches)){
+    drawBackdrop(reduced.matches?0:t)
+    nextDraw=now+75
+  }
+  if(now>=nextThumb && playing && !reduced.matches){
+    drawThumbs(t)
+    nextThumb=now+110
+  }
   hits=hits.filter(h=>t-h.t<2)
   const n=+$('layout').value,lum=+$('brightness').value/100
   const frames=new Map()
@@ -190,4 +306,6 @@ function tick(now){
   }
 }
 select(0)
-requestAnimationFrame(tick)
+drawThumbs(.55,true)
+new ResizeObserver(()=>{nextDraw=0}).observe(sky)
+tick(performance.now())
