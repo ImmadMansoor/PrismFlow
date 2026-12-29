@@ -20,10 +20,21 @@
 <div class="actions"><label class="layout"><i data-lucide="keyboard"></i><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="omen">OMEN 4 zones</option><option value="4" selected>4 zones</option><option value="3">3 zones</option><option value="1">Single zone</option></select></label><button id="expand" aria-label="Expand preview" title="Expand preview"><i data-lucide="maximize"></i></button></div></div>
 <div class="desk"><div id="keyboard"></div></div>
 <div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint"></span><button id="burst"><i data-lucide="zap"></i>Trigger</button></div></section>
-<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div>
+<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><div class="actions"><button id="violetIce" type="button" title="Dim violet base with ice-blue typing ripple"><i data-lucide="sparkles"></i>Violet + Ice</button><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div></div>
 <div class="controls"><div id="colors"><div class="caption">Colors</div><div class="swatches"><label><input aria-label="Primary color" type="color" id="first"><span id="hexA"></span></label><button id="swap" aria-label="Swap colors" title="Swap colors"><i data-lucide="arrow-left-right"></i></button><label><input aria-label="Secondary color" type="color" id="second"><span id="hexB"></span></label></div></div>
 <div><label for="speed"><i data-lucide="gauge"></i>Speed <output id="rate"></output></label><input type="range" id="speed" min="25" max="200" step="5" value="100"></div>
 <div><label for="brightness"><i data-lucide="sun"></i>Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
+</div>
+<div class="overlay-bar" id="overlayBar">
+<label class="overlay-toggle"><input type="checkbox" id="overlayOn" autocomplete="off"> <span>On typing</span></label>
+<label class="overlay-swatch"><input aria-label="Typing overlay color" type="color" id="overlayColor" value="#57f9ff"><span id="hexO">#57F9FF</span></label>
+<div class="overlay-slider"><label for="overlayStrength">Strength <output id="overlayLevel">85%</output></label><input type="range" id="overlayStrength" min="0" max="100" value="85"></div>
+<details class="mixer" id="mixer"><summary>Mixer</summary>
+<div class="mixer-grid">
+<label>Effect <select id="overlayEffect"><option value="20">Typing ripple</option><option value="6">Outward ripple</option><option value="7">Inward ripple</option><option value="8">Echo rings</option><option value="12">Afterglow</option><option value="9">Slash</option></select></label>
+<label>Blend <select id="overlayBlend"><option value="screen">Screen (bounded)</option><option value="add">Soft add</option><option value="max">Max</option><option value="alpha">Alpha</option></select></label>
+<div class="overlay-slider"><label for="overlayDecay">Decay <output id="overlayDecayVal">1.00×</output></label><input type="range" id="overlayDecay" min="50" max="200" step="5" value="100"></div>
+</div></details>
 </div></section>
 <div id="background" hidden><label><input id="typing" type="checkbox" autocomplete="off"> React to typing in other apps</label>
 <label><input id="persistTray" type="checkbox" autocomplete="off"> Keep running in tray on close</label>

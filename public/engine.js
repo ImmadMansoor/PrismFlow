@@ -25,13 +25,15 @@ export const effects=[
 ]
 export const typingRipple=20
 export const reactive=id=>id===1||(id>=6&&id<=13)||id===typingRipple
+export const overlayEffectIds=[typingRipple,6,7,8,12,9]
+export const blendModes=['screen','add','max','alpha']
 
 // A broad crest remains visible across multiple ~120 ms OMEN writes.
 // Attenuate the previous ring so a typing burst doesn't turn solid white.
-function typingWave(t,hits,travel){
+function typingWave(t,hits,travel,decay=1){
   let glow=.012
   for(let i=hits.length-1;i>=Math.max(0,hits.length-3);i--){
-    const age=t-hits[i].t
+    const age=(t-hits[i].t)*decay
     const offset=age-travel(hits[i])
     if(age<0||offset<-.09||offset>.62)continue
     const peak=offset<0?1+offset/.09:Math.exp(-Math.max(0,offset-.14)*6)
@@ -50,12 +52,12 @@ export function omenZone(label,x){
   if(['=',']','Enter','Backspace','Fn','Del','↑','↓','←','→'].includes(label))return 3
   return x<.348?1:x<.79?2:3
 }
-export function omenSampler(id,t,hits){
+export function omenSampler(id,t,hits,decay=1){
   if(id===typingRipple){
     // Gaming inset → surround → center → right. From center, spread
     // toward both sides and finish with the inset.
     return omenPoints.map((_,slot)=>typingWave(t,hits,h=>
-      Math.abs(slot-(h.slot??omenZone('',h.x)))*.255))
+      Math.abs(slot-(h.slot??omenZone('',h.x)))*.255,decay))
   }
   const projected=hits.map(h=>{
     const [x,y]=omenPoints[h.slot??omenZone('',h.x)]
@@ -64,7 +66,7 @@ export function omenSampler(id,t,hits){
   const sequence=sequenceFrame(id,t,4)
   // Traverse the left region before the inset, then center and right.
   return omenPoints.map(([x,y],slot)=>field(id,x,y,t,projected,
-    sequence?()=>sequence([.375,.125,.625,.875][slot]):null))
+    sequence?()=>sequence([.375,.125,.625,.875][slot]):null,decay))
 }
 
 // One fizz-rgb frame per layout, shared across all keys. Preserve the
@@ -92,8 +94,8 @@ export const clamp=v=>Math.max(0,Math.min(1,v))
 export function zone(x,count){
   return (Math.min(count-1,Math.floor(x*count))+.5)/count
 }
-export function field(id,x,y,t,hits,sequence){
-  if(id===typingRipple)return typingWave(t,hits,h=>Math.hypot(x-h.x,.39*(y-h.y))*1.12)
+export function field(id,x,y,t,hits,sequence,decay=1){
+  if(id===typingRipple)return typingWave(t,hits,h=>Math.hypot(x-h.x,.39*(y-h.y))*1.12,decay)
   const tau=Math.PI*2
   let phase=x*1.1+y*.14-t*.34
   let intensity=.16+.84*(.5+.5*Math.cos(tau*phase))**2
@@ -104,7 +106,7 @@ export function field(id,x,y,t,hits,sequence){
   if(id===4) intensity=.09+.9*Math.pow(.5+.5*Math.cos(tau*t*.52),3)
   if(id===5) return 1
   for(const h of hits){
-    const age=t-h.t
+    const age=(t-h.t)*decay
     if(age<0||age>2)continue
     const dist=Math.hypot(x-h.x,(y-h.y)*.39)
     if(id>=6&&id<=13){
@@ -141,6 +143,97 @@ export function field(id,x,y,t,hits,sequence){
     intensity+=Math.exp(-(((dist-radius)/.09)**2))*(1-age/2)*1.4
   }
   return clamp(intensity)
+}
+
+// --- Linear-RGB 2-Layer Compositor (shared by preview, OMEN, and OpenRGB) ---
+
+export function srgbToLinear(byte){
+  const u=clamp(byte/255)
+  return u<=0.04045?u/12.92:((u+0.055)/1.055)**2.4
+}
+
+export function linearToSrgb(lin){
+  const u=clamp(lin)
+  const s=u<=0.0031308?12.92*u:1.055*(u**(1/2.4))-0.055
+  return Math.round(clamp(s)*255)
+}
+
+export function mixLinearRgb(baseRgb,overlayRgb,amount,mode='screen'){
+  const a=clamp(amount)
+  if(a<=0.001)return [baseRgb[0],baseRgb[1],baseRgb[2]]
+  const out=[0,0,0]
+  for(let k=0;k<3;k++){
+    const b=srgbToLinear(baseRgb[k])
+    const o=srgbToLinear(overlayRgb[k])*a
+    let r=b
+    if(mode==='add'){
+      // Soft-shoulder roll-off prevents rapid typing from clipping to flat white.
+      r=1-Math.exp(-(b+o)*1.18)
+    }else if(mode==='max'){
+      r=Math.max(b,o)
+    }else if(mode==='alpha'){
+      r=b*(1-a)+o
+    }else{
+      // Default 'screen': luminous, naturally highlight-bounded.
+      r=1-(1-b)*(1-o)
+    }
+    out[k]=linearToSrgb(r)
+  }
+  return out
+}
+
+export function applyOutputStage(rgb,brightness=1,order=[0,1,2]){
+  const scale=clamp(brightness)
+  const scaled=[Math.round(rgb[0]*scale),Math.round(rgb[1]*scale),Math.round(rgb[2]*scale)]
+  return [scaled[order[0]],scaled[order[1]],scaled[order[2]]]
+}
+
+export function normalizeOverlay(ov){
+  if(!ov||!ov.enabled)return null
+  const effect=overlayEffectIds.includes(ov.effect)?ov.effect:typingRipple
+  const color=Array.isArray(ov.color)&&ov.color.length===3&&
+    ov.color.every(v=>Number.isFinite(v)&&v>=0&&v<=255)
+    ?ov.color.map(Math.round):[87,249,255]
+  const strength=Number.isFinite(ov.strength)?clamp(ov.strength):0.85
+  const decay=Number.isFinite(ov.decay)?Math.max(0.5,Math.min(2,ov.decay)):1
+  const blend=blendModes.includes(ov.blend)?ov.blend:'screen'
+  return {enabled:true,effect,color,strength,decay,blend}
+}
+
+export function sampleCompositeOmen({effect,palette,overlay,brightness=1,order=[0,1,2]},t,hits){
+  const ov=normalizeOverlay(overlay)
+  const baseVals=omenSampler(effect,t,ov?[]:hits)
+  const overVals=ov?omenSampler(ov.effect,t,hits,ov.decay):null
+  return baseVals.map((v,slot)=>{
+    let rgb=palette[Math.round(clamp(v)*255)]
+    if(ov){
+      const floor=ov.effect===typingRipple?0.015:0.05
+      const raw=Math.max(0,(overVals[slot]-floor)/(1-floor))
+      const amt=clamp(raw*ov.strength)
+      rgb=mixLinearRgb(rgb,ov.color,amt,ov.blend)
+    }
+    return applyOutputStage(rgb,brightness,order)
+  })
+}
+
+export function sampleCompositePoints({effect,palette,overlay,brightness=1,order=[0,1,2]},points,count,t,hits){
+  const ov=normalizeOverlay(overlay)
+  const baseSeq=sequenceFrame(effect,t,count)
+  const baseHits=ov?[]:(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits)
+  const overHits=ov?(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits):null
+  const floor=ov?(ov.effect===typingRipple?0.015:0.05):0
+  return points.map(([px,py])=>{
+    const sx=count?zone(px,count):px
+    const sy=count?.5:py
+    const bv=field(effect,sx,sy,t,baseHits,baseSeq)
+    let rgb=palette[Math.round(clamp(bv)*255)]
+    if(ov){
+      const oval=field(ov.effect,sx,sy,t,overHits,null,ov.decay)
+      const amt=clamp(Math.max(0,(oval-floor)/(1-floor))*ov.strength)
+      rgb=mixLinearRgb(rgb,ov.color,amt,ov.blend)
+    }
+    return applyOutputStage(rgb,brightness,order)
+  })
 }
 
 export function sampleVideo(data,w,h,transform,x,y,span){

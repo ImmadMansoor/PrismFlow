@@ -56,5 +56,13 @@ export function makeBridge(create=()=>new Client('PrismFlow',6742,'127.0.0.1')){
     active=id
     client.updateLeds(d.index,colors.map(([red,green,blue])=>({red,green,blue})))
   }
-  return {scan,send,close}
+  function owns(id){
+    return Boolean(client?.isConnected&&devices.some(d=>d.id===id))
+  }
+  function info(id){
+    const d=devices.find(item=>item.id===id)
+    if(!d)throw Error('Keyboard disconnected. Scan again.')
+    return {id:d.id,name:d.name,points:d.points}
+  }
+  return {scan,send,close,owns,info}
 }

@@ -1,4 +1,4 @@
-import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple} from './engine.js'
+import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple,overlayEffectIds,blendModes,sampleCompositeOmen,sampleCompositePoints} from './engine.js'
 import {video,videoColor,importVideo} from './video.js'
 const $=id=>document.getElementById(id)
 const keys=[],codes=new Map()
@@ -17,7 +17,7 @@ function hit(x=.5,y=.5,slot){
   if(!playing) play(true)
   if(device?.live&&id>=0&&!checking){
     syncLive()
-    post({type:'hit',slot:slot??omenZone('',x)})
+    post({type:'hit',x,y,slot:slot??omenZone('',x)})
   }
 }
 rows.forEach((row,j)=>{
@@ -41,26 +41,51 @@ rows.forEach((row,j)=>{
   }
 })
 document.addEventListener('keydown',e=>{
-  if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||id===5||id===-1)return
+  if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||(id===5&&!$('overlayOn').checked)||id===-1)return
   const physical=e.code.replace(/^(Key|Digit)/,'').toLowerCase()
   const xy=/^Numpad/.test(e.code)?[.95,.5,3]:codes.get(e.code)||codes.get(physical)||codes.get(e.key===' '?'space':e.key.toLowerCase())
   if(xy){e.preventDefault();hit(...xy)}
 })
+function currentOverlay(){
+  if(id<0||!$('overlayOn').checked)return null
+  return {
+    enabled:true,
+    effect:+$('overlayEffect').value,
+    color:chroma($('overlayColor').value).rgb().map(Math.round),
+    strength:+$('overlayStrength').value/100,
+    decay:+$('overlayDecay').value/100,
+    blend:$('overlayBlend').value
+  }
+}
 function settings(){
   $('rate').value=(+$('speed').value/100).toFixed(2)+'×'
   $('level').value=$('brightness').value+'%'
+  $('overlayLevel').value=$('overlayStrength').value+'%'
+  $('overlayDecayVal').value=(+$('overlayDecay').value/100).toFixed(2)+'×'
+  $('hexO').textContent=$('overlayColor').value.toUpperCase()
+  $('overlayBar').classList.toggle('inactive',!$('overlayOn').checked)
+  $('overlayBar').hidden=id===-1
+  $('burst').disabled=(id===5&&!$('overlayOn').checked)||id===-1
   video.playbackRate=+$('speed').value/100
   const a=$('first').value,b=$('second').value
   $('hexA').textContent=a.toUpperCase()
   $('hexB').textContent=b.toUpperCase()
   document.body.style.setProperty('--a',a)
-  for(const key of ['speed','brightness']){
+  for(const key of ['speed','brightness','overlayStrength','overlayDecay']){
     const slider=$(key)
     slider.style.setProperty('--fill',100*(slider.value-slider.min)/(slider.max-slider.min)+'%')
   }
   nextDraw=0
   palette=chroma.scale(['#030411',b,a,chroma.mix(a,'white',.48)]).domain([0,.38,.83,1]).colors(256,'rgb')
   if(id===5)palette[255]=chroma(a).rgb()
+}
+function applyOverlayControls(ov){
+  $('overlayOn').checked=Boolean(ov?.enabled)
+  $('overlayColor').value=ov?.color||'#57f9ff'
+  $('overlayStrength').value=ov?.strength??85
+  $('overlayEffect').value=String(ov?.effect??typingRipple)
+  $('overlayBlend').value=ov?.blend||'screen'
+  $('overlayDecay').value=ov?.decay??100
 }
 function select(i,p){
   liveReset=true
@@ -70,12 +95,12 @@ function select(i,p){
   $('title').textContent=name
   $('first').value=p?.a||a;$('second').value=p?.b||b
   $('speed').value=p?.speed??100;$('brightness').value=p?.brightness??85
+  applyOverlayControls(p?.overlay)
   $('colors').style.visibility=i===-1?'hidden':'visible'
   $('second').disabled=i===5
   $('swap').disabled=i===5
   $('save').disabled=i===-1
-  $('burst').disabled=i===5||i===-1
-  $('hint').textContent=i===-1?'Local video · Looping sampled colors':i===5?'Static color · Adjust the first swatch':reactive(i)?'Type or click a key to trigger the effect':'Type or click a key to trigger a wave'
+  $('hint').textContent=i===-1?'Local video · Looping sampled colors':i===5&&!$('overlayOn').checked?'Static color · Adjust the first swatch or enable On typing':reactive(i)||$('overlayOn').checked?'Type or click a key to trigger the reactive crest':'Type or click a key to trigger a wave'
   Array.from($('effects').children).forEach((b,j)=>{
     b.classList.toggle('active',i===j)
     b.setAttribute('aria-pressed',String(i===j))
@@ -84,7 +109,7 @@ function select(i,p){
   if(p){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
   if(i===typingRipple)$('hint').textContent='Type to light a zone. Stop typing and it fades.'
-  else if(reactive(i))hit()
+  else if(reactive(i)||$('overlayOn').checked)hit()
   if(i===-1)video.currentTime=0
   play(true)
 }
@@ -154,7 +179,19 @@ function play(run){
   $('mode').textContent=run?'Live preview':'Paused'
   lucide.createIcons()
 }
-for(const name of ['first','second','speed','brightness'])$(name).oninput=settings
+for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay'])$(name).oninput=settings
+for(const name of ['overlayOn','overlayEffect','overlayBlend'])$(name).onchange=()=>{
+  settings()
+  if(name==='overlayOn'&&$('overlayOn').checked)hit()
+  $(name).blur()
+}
+$('violetIce').onclick=()=>{
+  select(5,{
+    a:'#341a78',b:'#1a0f3d',speed:100,brightness:90,
+    overlay:{enabled:true,effect:typingRipple,color:'#57f9ff',strength:90,blend:'screen',decay:100}
+  })
+  $('violetIce').blur()
+}
 $('reset').onclick=()=>select(id)
 $('layout').onchange=()=>$('layout').blur()
 $('play').onclick=()=>play(!playing)
@@ -166,20 +203,43 @@ $('file').onchange=e=>{
   importVideo(f,()=>select(-1));e.target.value=''
 }
 $('save').onclick=()=>{
-  const preset={version:1,id,a:$('first').value,b:$('second').value,speed:+$('speed').value,brightness:+$('brightness').value}
+  const hasOverlay=$('overlayOn').checked
+  const preset={
+    version:hasOverlay?2:1,
+    id,a:$('first').value,b:$('second').value,
+    speed:+$('speed').value,brightness:+$('brightness').value
+  }
+  if(hasOverlay){
+    preset.overlay={
+      enabled:true,
+      effect:+$('overlayEffect').value,
+      color:$('overlayColor').value,
+      strength:+$('overlayStrength').value,
+      blend:$('overlayBlend').value,
+      decay:+$('overlayDecay').value
+    }
+  }
   const link=document.createElement('a')
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(preset)],{type:'application/json'}))
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(preset,null,2)],{type:'application/json'}))
   link.download=effects[id][0]+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
 }
 $('load').onclick=()=>$('preset').click()
 $('preset').onchange=async e=>{
   try{
     const f=e.target.files[0];if(!f)return
-    if(f.size>4096)throw Error()
+    if(f.size>8192)throw Error()
     const p=JSON.parse(await f.text())
-    if(p.version!==1||!Number.isInteger(p.id)||!effects[p.id]||
+    if(![1,2].includes(p.version)||!Number.isInteger(p.id)||!effects[p.id]||
       ![p.a,p.b].every(c=>typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c))||
       !(Number.isFinite(p.speed)&&p.speed>=25&&p.speed<=200&&Number.isFinite(p.brightness)&&p.brightness>=0&&p.brightness<=100))throw Error()
+    if(p.version===2&&p.overlay){
+      const o=p.overlay
+      if(typeof o.enabled!=='boolean'||!overlayEffectIds.includes(o.effect)||
+        typeof o.color!=='string'||!/^#[0-9a-f]{6}$/i.test(o.color)||
+        !blendModes.includes(o.blend)||
+        !(Number.isFinite(o.strength)&&o.strength>=0&&o.strength<=100)||
+        !(Number.isFinite(o.decay)&&o.decay>=50&&o.decay<=200))throw Error()
+    }
     select(p.id,p)
   }catch{alert('Choose a valid PrismFlow JSON preset.')}
   e.target.value=''
@@ -261,11 +321,23 @@ function syncLive(manual){
     return
   }
   if(id<0||checking||$('calibration').open)return
-  const next=[id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order].join('/')
+  const ov=currentOverlay()
+  const ovSig=ov?[ov.effect,...ov.color,ov.strength,ov.decay,ov.blend].join(','):'off'
+  const next=[id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order,ovSig].join('/')
   if(next===signature&&!liveReset)return
   const scale=+$('brightness').value/100
-  post({type:'effect',effect:id,speed:+$('speed').value/100,time:t,playing,reset:liveReset,
-    palette:palette.map(rgb=>order.map(i=>Math.round(rgb[i]*scale)))})
+  post({
+    type:'effect',
+    effect:id,
+    speed:+$('speed').value/100,
+    time:t,
+    playing,
+    reset:liveReset,
+    brightness:scale,
+    order:device?.native?order:[0,1,2],
+    overlay:ov,
+    palette:palette.map(rgb=>rgb.map(Math.round))
+  })
   signature=next;liveReset=false
 }
 function focusLive(){
@@ -494,34 +566,35 @@ function tick(now){
     drawThumbs(t)
     nextThumb=now+110
   }
-  hits=hits.filter(h=>t-h.t<2)
+  hits=hits.filter(h=>t-h.t<4)
   const hp=$('layout').value==='omen'
   const n=hp?4:+$('layout').value,lum=+$('brightness').value/100
-  const hpColors=checking?reference:hp?omenSampler(id,t,hits).map((v,i)=>{
-    const rgb=id===-1?videoColor(...omenPoints[i],.085):palette[Math.round(v*255)]
-    return rgb.map(c=>Math.round(c*lum))
-  }):null
-  const frames=new Map()
-  function color(x,y,count){
-    if(!frames.has(count))frames.set(count,{
-      sequence:sequenceFrame(id,t,count),
-      mapped:count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits
-    })
-    if(count){x=zone(x,count);y=.5}
-    let rgb
-    if(id===-1)rgb=videoColor(x,y,count?1/count:1/15)
-    else {
-      const {mapped,sequence}=frames.get(count)
-      const val=field(id,x,y,t,mapped,sequence)
-      rgb=palette[Math.round(val*255)]
-    }
-    return rgb.map(c=>Math.round(c*lum))
+  const ov=currentOverlay()
+  const rawPalette=palette.map(rgb=>rgb.map(Math.round))
+  const hpColors=checking?reference:hp?(id===-1
+    ?omenPoints.map(([x,y])=>videoColor(x,y,.085).map(c=>Math.round(c*lum)))
+    :sampleCompositeOmen({effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},t,hits)):null
+  let keyRgb=null
+  if(!hp&&id>=0){
+    keyRgb=sampleCompositePoints(
+      {effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},
+      keys.map(k=>[k.x,k.y]),n,t,hits
+    )
   }
   const cache=new Map()
-  for(const {b,x,y,slot} of keys){
+  for(let idx=0;idx<keys.length;idx++){
+    const {b,x,y,slot}=keys[idx]
     if(hp){b.style.setProperty('--c','rgb('+hpColors[slot].join(',')+')');continue}
+    if(id>=0){
+      b.style.setProperty('--c','rgb('+keyRgb[idx].join(',')+')')
+      continue
+    }
     const z=n?zone(x,n):null
-    if(!n||!cache.has(z))cache.set(z,'rgb('+color(x,y,n).join(',')+')')
+    if(!n||!cache.has(z)){
+      const sx=n?z:x,sy=n?.5:y
+      const rgb=videoColor(sx,sy,n?1/n:1/15).map(c=>Math.round(c*lum))
+      cache.set(z,'rgb('+rgb.join(',')+')')
+    }
     b.style.setProperty('--c',cache.get(z))
   }
   if(device?.live&&id>=0&&!checking&&!$('calibration').open){
@@ -529,12 +602,18 @@ function tick(now){
   }else if(device&&!busy&&now-sent>=65){
     busy=true;sent=now
     const count=device.points.length
-    const colors=device.points.map(([x,y],slot)=>{
-      if(!device.native)return color(x,y,count<=8?count:0)
-      const rgb=hpColors[slot]
-      if($('calibration').open)return reading.length?[0,180,0]:[180,0,0]
-      return order.map(i=>rgb[i])
-    })
+    let colors
+    if(!device.native){
+      colors=id===-1
+        ?device.points.map(([x,y])=>videoColor(count<=8?zone(x,count):x,count<=8?.5:y,count<=8?1/count:1/15).map(c=>Math.round(c*lum)))
+        :sampleCompositePoints({effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits)
+    }else{
+      colors=device.points.map((_,slot)=>{
+        const rgb=hpColors[slot]
+        if($('calibration').open)return reading.length?[0,180,0]:[180,0,0]
+        return order.map(i=>rgb[i])
+      })
+    }
     if(device.live){syncLive(colors);busy=false}
     else api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)
   }

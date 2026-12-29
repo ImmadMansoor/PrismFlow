@@ -28,11 +28,11 @@ process.on('exit',()=>omen.close())
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(0)})
 
 async function scan(){
-  if(playback.busy())throw Error('OMEN is busy. Stop the active stream or wait a moment and scan again.')
+  if(playback.busy())throw Error('A lighting stream is active. Stop the current stream or wait a moment and scan again.')
   let native,reason
   try{native=omen.scan()}catch(e){reason=e.message}
   try{
-    const devices=await bridge.scan()
+    const devices=(await bridge.scan()).map(d=>({...d,live:true}))
     if(native)devices.unshift({...native,live:true})
     if(!devices.length&&reason)throw Error(reason)
     return devices
@@ -69,7 +69,7 @@ const server=createServer(async(req,res)=>{
   if(path==='/favicon.ico'){res.writeHead(204).end();return}
   if(req.method==='GET'&&path==='/health'){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
-      ok:true,version:'0.8.0',pid:process.pid,appMode,session:playback.status()
+      ok:true,version:'0.9.0',pid:process.pid,appMode,session:playback.status()
     }))
     return
   }
@@ -125,5 +125,5 @@ const server=createServer(async(req,res)=>{
     else res.writeHead(404).end()
   }catch(err){res.writeHead(400).end(JSON.stringify({error:err.message}))}
 })
-const playback=attachPlayback(server,host,omen)
+const playback=attachPlayback(server,host,omen,bridge)
 server.listen(5174,'127.0.0.1',()=>console.log('PrismFlow  http://'+host))
