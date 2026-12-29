@@ -7,13 +7,12 @@ if not exist node_modules\ws (
     exit /b 1
   )
 )
-node -e "fetch('http://127.0.0.1:5174/').then(r=>r.text()).then(t=>process.exit(t.includes('PrismFlow')?0:1)).catch(()=>process.exit(1))"
-if not errorlevel 1 (
-  start "" http://127.0.0.1:5174
-  exit /b
+if not exist PrismFlow.exe (
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-native.ps1
+  if errorlevel 1 (
+    pause
+    exit /b 1
+  )
 )
-start "" /b node -e "setTimeout(()=>require('child_process').execFile('explorer.exe',['http://127.0.0.1:5174']),1100)"
-node server.js
-pause
-
-
+start "" "%~dp0PrismFlow.exe"
+exit /b 0

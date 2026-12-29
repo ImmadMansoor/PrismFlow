@@ -1,23 +1,31 @@
 # PrismFlow
 
-A local RGB studio for experimenting with a single effect on different keyboard layouts. Early prototype for Node.js 22+ and a current desktop browser.
+A lightweight, local Windows desktop RGB lighting controller and studio for HP OMEN native HID LampArray and OpenRGB keyboards.
 
-## Start
+## Desktop App (Windows)
 
-On Windows with dependencies installed, double-click Start PrismFlow.cmd. For a fresh checkout use these commands.
+On Windows with Node.js 22+ installed, build and launch the native desktop app (no lingering terminal window, dedicated standalone app window + System Tray controller):
 
 ```sh
 npm ci --ignore-scripts
-npm start
+npm run build:app
 ```
 
-Visit http://127.0.0.1:5174 and keep the server running. Ctrl+C stops the server.
+Then double-click **PrismFlow.exe** (or **Start PrismFlow.cmd**, which builds `PrismFlow.exe` automatically on first run).
+
+- **Default release on close:** Closing the PrismFlow window stops streaming, releases keyboard control cleanly, and exits.
+- **Opt-in System Tray persistence:** Enable **Keep running in tray on close** (or toggle it from the tray icon) to keep HP OMEN or OpenRGB lighting running when the window closes. Right-click the tray icon anytime for live status, **Pause / Resume**, **Stop & Release Keyboard**, or **Quit**.
+- **Web/Dev mode:** You can still run `npm start` and visit `http://127.0.0.1:5174` directly if developing in a browser.
 
 Search by effect name or filter the animated thumbnails by category. Use the expand button beside the layout selector for a distraction-free preview. Press Escape to return. Swap the two colors with the arrow button. The background follows the selected palette. The system reduced-motion preference freezes decorative waves and thumbnails while keeping the keyboard preview interactive.
 
 - Choose a simulated layout. Generic four-zone mode divides the board evenly. The OMEN 4 zones profile separates QWER and ASDF from the surrounding keys. The compact preview approximates the laptop's remaining boundaries. Physical numpad presses trigger the right zone.
 - Select Ripple, then click or type on the preview. Key positions are processed in the focused page only. No global keyboard hook, text logging or remote service is used.
-- Save and open versioned JSON presets for all 20 effects. Presets omit the hardware layout so they can be reused. The first six preset IDs remain compatible with v0.1.
+- Save and open versioned JSON presets for all 21 effects (`version: 1` remains 100% compatible; `version: 2` adds the optional **On typing** linear-RGB overlay). Presets omit the hardware layout so they can be reused across keyboards.
+- **Two-layer linear-RGB mixer (`Base + On typing`):** Combine any base effect with an independent reactive typing color, strength, decay, and highlight-bounded blend mode (`Screen`, `Soft add`, `Max`, `Alpha`). Click **Violet + Ice** in Effect controls for the reference two-layer demo.
+- **Explicit Stop & Release handshake:** Stopping waits for positive HID release confirmation (`Releasing… → Released` or `Release unconfirmed`) and provides clear HP Gaming Hub handoff steps instead of claiming a vendor animation was restored. An optional PrismFlow fallback static color can be enabled before release.
+- **Compiled key-down-only activity helper:** `npm run build:app` compiles `bin/KeyboardActivity.exe` (~6 KB) which reads only the 1-bit `RI_KEY_BREAK` flag to ignore key-up ghost pulses while never reading key codes, text, or window titles.
+- **Unified backend OpenRGB streaming:** Both HP OMEN and OpenRGB keyboards now stream from the shared local daemon using identical timed-trace linear-RGB compositing, so OpenRGB continues smoothly while minimized or in the System Tray.
 - Filter by Reactive, Sequences or Ambient. Reactive previews play once on selection. Click Trigger or tap the preview to replay. Compare Outward ripple, Inward ripple and Echo rings. Slash sweeps diagonally toward the longer side. A single zone can only pulse, and four zones flatten vertical detail.
 - The sequence engine and ring profile are adapted from [fizz-rgb](https://github.com/MrSchrodingers/fizz-rgb) under MIT. See public/fizz.js and NOTICES.md.
 - For video, use Import video and scrub to a clear frame. Click the keyboard corners starting at Esc, then top right, bottom right and bottom left in keyboard order. Preview video loops the whole clip and samples it locally through a perspective transform. Use a steady shot with no cuts. Reflections, hands and camera motion appear in the colors. This does not infer triggers, isolate LEDs or save the video as a JSON preset.

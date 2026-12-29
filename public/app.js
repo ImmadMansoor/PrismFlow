@@ -621,7 +621,11 @@ function tick(now){
 select(location.hash==='#typing'?typingRipple:0)
 drawThumbs(.55,true)
 new ResizeObserver(()=>{nextDraw=0}).observe(sky)
-fetch('/session').then(r=>r.ok?r.json():null).then(s=>{
+fetch('/health').then(r=>r.ok?r.json():null).then(h=>{
+  if(h?.appMode){
+    $('activityState').textContent='Desktop app · Stops and releases keyboard on close unless tray persistence is enabled.'
+  }
+  const s=h?.session
   if(s?.state==='streaming'&&s.device){
     if(s.effect&&Number.isInteger(s.effect.effect))select(s.effect.effect)
     output({...s.device,reattach:true},'Reconnected to '+s.device.name)
