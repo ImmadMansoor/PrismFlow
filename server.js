@@ -81,7 +81,7 @@ const server=createServer(async(req,res)=>{
       version:'0.10.0',
       pid:process.pid,
       appMode,
-      drivers:['hp-omen','lenovo-4zone','asus-aura','msi-mystic','msi-steelseries-3zone','acer-ene-4zone','acer-ph16-perkey','hid-lamparray','openrgb'],
+      drivers:['hp-omen','lenovo-spectrum','lenovo-4zone','asus-aura','msi-mystic','msi-steelseries-3zone','acer-ene-4zone','acer-ph16-perkey','hid-lamparray','openrgb'],
       session:playback.status()
     }))
     return

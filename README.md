@@ -38,6 +38,7 @@ PrismFlow combines native USB HID drivers (adapted from MIT and GPL-3.0 open-sou
 |---|---|---|---|---|
 | **HP OMEN 16** (`0461:0003`) | Native HID LampArray (`hp-omen`) | 4 zones (QWER/ASDF inset map) | **Physically Verified** (HyperX OMEN 16-am2xxx) | USB-IF HID `0x59` / `ohman` |
 | **Lenovo Legion 5 / 5 Pro / Slim / LOQ / IdeaPad Gaming** (`048D:C9xx`) | Native ITE HID (`lenovo-4zone`) | 4 zones (left → right) | Protocol Verified (unit-tested; community hardware testing open) | `4JX/L5P-Keyboard-RGB` & `LenovoLegionToolkit` (GPL-3.0) |
+| **Lenovo Legion Pro 5 / 7 / Slim 7 / 9i Spectrum** (`048D:C9xx`) | Native Spectrum HID (`lenovo-spectrum`) | Per-key (auto-queried keymap + Aurora Sync) | Protocol Verified (unit-tested; community hardware testing open) | `BartoszCichecki/LenovoLegionToolkit` (GPL-3.0) |
 | **ASUS ROG / Strix / Zephyrus / Flow / TUF** (`0B05`) | Native Aura HID (`asus-aura`) | 4 zones or 1 zone (auto-probed) | Protocol Verified (unit-tested; community hardware testing open) | `seerge/g-helper` (GPL-3.0) |
 | **MSI Mystic Light** (`1462:156x/160x`) | Native Mystic Light HID (`msi-mystic`) | 4 zones + flash restore on Stop | Protocol Verified (unit-tested; community hardware testing open) | `blue0x1/mystickeys` (MIT) |
 | **MSI SteelSeries 3-Zone** (`1770:FF00`) | Native SteelSeries HID (`msi-steelseries-3zone`) | 3 zones | Protocol Verified (unit-tested; community hardware testing open) | `blue0x1/mystickeys` (MIT) |

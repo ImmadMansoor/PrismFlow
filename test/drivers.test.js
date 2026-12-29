@@ -3,9 +3,13 @@ import assert from 'node:assert/strict'
 import {EventEmitter} from 'node:events'
 import {
   matchesLenovo4Zone,
+  matchesLenovoSpectrumCandidate,
   buildLenovo4ZoneReport,
-  scanLenovo4Zone,
-  openLenovo4Zone
+  buildSpectrumAuroraStartStop,
+  buildSpectrumAuroraBitmap,
+  scanLenovo,
+  openLenovo4Zone,
+  openLenovoSpectrum
 } from '../drivers/lenovo.js'
 import {
   matchesAsusAura,
@@ -70,7 +74,7 @@ test('Lenovo Legion 5 Pro / LOQ 4-zone matcher and 33-byte HID report', () => {
       close(){ writes.push('closed') }
     }
   }
-  const found = scanLenovo4Zone(hid)
+  const found = scanLenovo(hid)
   assert.equal(found.length, 1)
   assert.equal(found[0].driver, 'lenovo-4zone')
   assert.match(found[0].name, /Legion 5 \/ 5 Pro/)
@@ -80,6 +84,65 @@ test('Lenovo Legion 5 Pro / LOQ 4-zone matcher and 33-byte HID report', () => {
   assert.deepEqual(rel, {released: true, fallbackApplied: true, error: null})
   assert.equal(writes.length, 4) // scan close + send + fallback + close
   assert.deepEqual(writes[2].slice(5, 8), [5, 15, 25])
+})
+
+test('Lenovo Spectrum per-key RGB probes keymap and streams Aurora bitmaps', () => {
+  assert.equal(matchesLenovoSpectrumCandidate({vendorId: 0x048d, productId: 0xc985, usagePage: 0xff89, usage: 0x0007}), true)
+  assert.equal(matchesLenovoSpectrumCandidate({vendorId: 0x048d, productId: 0xc985, usagePage: 0x01, usage: 0x06}), false)
+
+  const startPkt = buildSpectrumAuroraStartStop(true, 2)
+  assert.equal(startPkt.length, 960)
+  assert.deepEqual([...startPkt.subarray(0, 6)], [0x07, 0xd0, 0xc0, 0x03, 0x01, 0x02])
+
+  const bmp = buildSpectrumAuroraBitmap([0x0001, 0x0015], [[10, 20, 30], [40, 50, 60]], [0x0201])
+  assert.equal(bmp.length, 960)
+  assert.deepEqual([...bmp.subarray(0, 4)], [0x07, 0xa1, 0xc0, 0x03])
+  assert.equal(bmp.readUInt16LE(4), 0x0001)
+  assert.deepEqual([...bmp.subarray(6, 9)], [10, 20, 30])
+  assert.equal(bmp.readUInt16LE(9), 0x0015)
+  assert.deepEqual([...bmp.subarray(11, 14)], [40, 50, 60])
+  // Secondary chassis key uses average R, B, G per LenovoLegionToolkit.
+  assert.equal(bmp.readUInt16LE(14), 0x0201)
+  assert.deepEqual([...bmp.subarray(16, 19)], [25, 45, 35])
+
+  const sent = []
+  const hid = {
+    devices: () => [{vendorId: 0x048d, productId: 0xc985, usagePage: 0xff89, usage: 0x0007, path: 'lenovo-spec'}],
+    HID: class {
+      sendFeatureReport(bytes){
+        this.lastOp = bytes[1]
+        this.lastParam = bytes[4]
+        this.lastIdx = bytes[5]
+        sent.push([bytes[0], bytes[1], bytes[4], bytes[5]])
+        return bytes.length
+      }
+      getFeatureReport(){
+        const b = Buffer.alloc(960)
+        b[0] = 0x07
+        b[1] = this.lastOp
+        if(this.lastOp === 0xd1){ b[4] = 0 } // Compatible
+        else if(this.lastOp === 0xc4){ b[5] = 2; b[6] = 2 } // 2 rows x 2 cols
+        else if(this.lastOp === 0xc5 && this.lastParam === 7){
+          // 3-byte KeyPageItem stride: [index, keyCodeLo, keyCodeHi]
+          b[6] = 0; b.writeUInt16LE(0x0010 + this.lastIdx * 2, 7)
+          b[9] = 1; b.writeUInt16LE(0x0011 + this.lastIdx * 2, 10)
+        }else if(this.lastOp === 0xca){ b[4] = 3 } // Profile 3
+        return b
+      }
+      close(){}
+    }
+  }
+  const found = scanLenovo(hid)
+  assert.equal(found.length, 1)
+  assert.equal(found[0].driver, 'lenovo-spectrum')
+  assert.equal(found[0].points.length, 4)
+  assert.equal(found[0].meta.profile, 3)
+
+  const drv = openLenovoSpectrum(found[0].path, hid, found[0].meta)
+  drv.send([[10, 20, 30], [40, 50, 60], [70, 80, 90], [100, 110, 120]])
+  const rel = drv.close()
+  assert.equal(rel.released, true)
+  assert.deepEqual(sent.at(-1), [0x07, 0xd0, 0x02, 0x03]) // AuroraStop on profile 3
 })
 
 test('ASUS ROG / TUF Aura probe detects 4-zone vs 1-zone and builds Direct packets', () => {

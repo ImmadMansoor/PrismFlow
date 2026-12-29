@@ -10,7 +10,7 @@
 import {createRequire} from 'node:module'
 import {makeOmen} from '../omen.js'
 import {omenPoints} from '../public/engine.js'
-import {scanLenovo4Zone, openLenovo4Zone} from './lenovo.js'
+import {scanLenovo, openLenovo4Zone, openLenovoSpectrum} from './lenovo.js'
 import {scanAsusAura, openAsusAura} from './asus.js'
 import {scanMsi, openMsiMysticLight, openMsiSteelSeries3Zone} from './msi.js'
 import {scanAcer, openAcerEne, openAcerPh16} from './acer.js'
@@ -35,6 +35,8 @@ export function openNativeDriver(descriptor, provider){
     }
     case 'lenovo-4zone':
       return openLenovo4Zone(descriptor.path, hid)
+    case 'lenovo-spectrum':
+      return openLenovoSpectrum(descriptor.path, hid, descriptor.meta)
     case 'asus-aura':
       return openAsusAura(descriptor.path, hid, descriptor.meta)
     case 'msi-mystic':
@@ -101,7 +103,7 @@ export function makeNativeRegistry(provider){
 
     // 2. Brand-specific HID drivers + Generic USB-IF HID LampArray (Windows Dynamic Lighting).
     const scanners = [
-      scanLenovo4Zone,
+      scanLenovo,
       scanAsusAura,
       scanMsi,
       scanAcer,

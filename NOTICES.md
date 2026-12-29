@@ -424,8 +424,8 @@ PrismFlow is licensed under **AGPL-3.0-only**. The native brand drivers under `d
 - License: GNU General Public License v3.0.
 
 ### BartoszCichecki/LenovoLegionToolkit (GPL-3.0)
-- Source: https://github.com/BartoszCichecki/LenovoLegionToolkit (`LenovoLegionToolkit.Lib/Controllers/RGBKeyboardBacklightController.cs` and `LenovoLegionToolkit.Lib/System/Devices.cs`)
-- Used in: `drivers/lenovo.js` (Lenovo `0x048D` PID mask `0xC900` and HID Usage Page `0xFF89` / Usage `0x00CC` device matching).
+- Source: https://github.com/BartoszCichecki/LenovoLegionToolkit (`LenovoLegionToolkit.Lib/Controllers/RGBKeyboardBacklightController.cs`, `SpectrumKeyboardBacklightController.cs`, `Native.cs`, and `System/Devices.cs`)
+- Used in: `drivers/lenovo.js` (Lenovo `0x048D` PID mask `0xC900`, 4-zone HID Usage Page `0xFF89` / Usage `0x00CC` matching, and Spectrum per-key 960-byte Report `0x07` keymap query + Aurora bitmap streaming).
 - License: GNU General Public License v3.0.
 
 ### seerge/g-helper (GPL-3.0)
