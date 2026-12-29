@@ -36,9 +36,11 @@ Choose **Connect keyboard** and then **Stream to HP OMEN · 4 zones**. The nativ
 
 Select Tidal wave to check continuous movement, then Outward ripple and press A or J in the focused tab. Use **Calibrate colors** below the controls if the colors differ. Pick what you see on the keyboard for each of the two tests. This corrects RGB channel permutations locally in your browser. It cannot repair mixed colors, reordered zones or competing lighting apps. If another controller overrides the effect, stop its keyboard animation first.
 
-Stop streaming returns the lamp array to autonomous mode. The exact previous color cannot be read back. The 20 built-in OMEN effects continue when you switch tabs or minimize the browser. Keep the studio tab open. Video playback, calibration, zone checks and OpenRGB still require a visible tab. Closing the tab or stopping the stream ends the session. WebSocket disconnection or missed heartbeats release the controller. The driver worker also has a two-second timeout for lost frames. A forced server termination can prevent cleanup. The optional command `node tools/omen-live.mjs` runs a real keyboard test using Chrome. The ordinary test suite uses mock hardware.
+Stop streaming returns the lamp array to autonomous mode. The exact previous color cannot be read back. The 21 built-in OMEN effects continue when you switch tabs or minimize the browser. Keep the studio tab open. Video playback, calibration, zone checks and OpenRGB still require a visible tab. Closing the tab or stopping the stream ends the session. WebSocket disconnection or missed heartbeats release the controller. The driver worker also has a two-second timeout for lost frames. A forced server termination can prevent cleanup. The optional command `node tools/omen-live.mjs` runs a real keyboard test using Chrome. The ordinary test suite uses mock hardware.
 
 ### Background typing on Windows
+
+For typing-only light, choose **Connect keyboard → Start typing ripple in all apps**. Wait for On, then switch to another app. A short cyan pulse spreads across the four zones, then fades to dim blue. To preview without background activity, visit http://127.0.0.1:5174/#typing and use the standard Stream button. Typing ripple waits for the first hit.
 
 With the OMEN connected, select Outward ripple, then enable **React to typing in other apps** below the effect controls. Wait for the On indicator and switch to another app. This option starts off on each connection. Uncheck it or stop streaming to close the listener. A paused effect holds still. Solid and imported video do not react.
 
@@ -68,6 +70,7 @@ Run `npm test` for engine and mocked SDK tests. With Chrome installed and the st
 ## License
 
 Project code uses AGPL-3.0-only. See LICENSE and NOTICES.md. Dependencies keep their upstream licenses. Review source provenance, compatibility and notice requirements before incorporating additional code. Keep the complete corresponding source available when distributing builds. This local development server is intended for loopback use only.
+
 
 
 

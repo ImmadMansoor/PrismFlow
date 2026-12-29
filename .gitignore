@@ -2,4 +2,5 @@ node_modules/
 *.log
 *.mp4
 *.png
+review-local.jpg
 .env

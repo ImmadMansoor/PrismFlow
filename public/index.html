@@ -9,7 +9,7 @@
 <div class="actions"><button id="load" aria-label="Open preset" title="Open preset"><i data-lucide="folder-open"></i><span>Open preset</span></button><input hidden type="file" id="preset" accept=".json"><button id="save" aria-label="Save preset" title="Save preset"><i data-lucide="download"></i><span>Save preset</span></button>
 <button id="connect" class="primary"><i data-lucide="plug"></i><span id="status">Connect keyboard</span></button></div></header>
 <main>
-<aside><h2>Effects <small>20</small></h2>
+<aside><h2>Effects <small>21</small></h2>
 <div class="filters"><label class="search"><i data-lucide="search"></i><input type="search" placeholder="Search effects" aria-label="Search effects" id="search"></label>
 <select id="group" aria-label="Filter effects"><option value="all">All effects</option><option value="reactive">Reactive</option><option value="sequence">Sequences</option><option value="ambient">Ambient</option></select></div>
 <div id="effects"></div><div id="empty" hidden>No matches. <button id="clearSearch">Clear filters</button></div>
@@ -35,6 +35,7 @@
 </div></main><dialog id="devices"><form method="dialog"><button aria-label="Close">×</button></form><h2>Connect keyboard</h2><p id="message"></p><div id="list"></div><p>For HP OMEN, use basic lighting in Gaming Hub so Light Studio does not replace the effect. Built-in OMEN effects can run minimized. Keep this tab visible for video, calibration or OpenRGB. Stop streaming releases OMEN Lighting. For OpenRGB devices, reapply your previous profile in OpenRGB.</p><button id="scan">Scan again</button></dialog>
 <dialog id="crop"><form method="dialog"><button aria-label="Close">×</button></form><h2>Map the keyboard</h2><p id="step"></p><canvas id="corners"></canvas><video muted playsinline loop hidden></video><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Video position"><div class="actions"><button id="clear">Start over</button><button class="primary" id="use" disabled>Preview video</button></div></dialog>
 </body></html>
+
 
 
 

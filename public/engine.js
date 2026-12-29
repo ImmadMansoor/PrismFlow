@@ -20,9 +20,25 @@ export const effects=[
   ['Typewriter','keyboard','#adeaff','#1279f1','typewriter'],
   ['Silk wave','wind','#ffc4f4','#8e3fff','wave'],
   ['Flag wave','flag','#ffcf86','#df3268','flag-wave'],
-  ['Scanner','scan-line','#91ff89','#00b491','chase']
+  ['Scanner','scan-line','#91ff89','#00b491','chase'],
+  ['Typing ripple','radio','#38f5ff','#6041ff']
 ]
-export const reactive=id=>id===1||(id>=6&&id<=13)
+export const typingRipple=20
+export const reactive=id=>id===1||(id>=6&&id<=13)||id===typingRipple
+
+// A broad crest remains visible across multiple ~120 ms OMEN writes.
+// Attenuate the previous ring so a typing burst doesn't turn solid white.
+function typingWave(t,hits,travel){
+  let glow=.012
+  for(let i=hits.length-1;i>=Math.max(0,hits.length-3);i--){
+    const age=t-hits[i].t
+    const offset=age-travel(hits[i])
+    if(age<0||offset<-.09||offset>.62)continue
+    const peak=offset<0?1+offset/.09:Math.exp(-Math.max(0,offset-.14)*6)
+    glow=Math.max(glow,peak*(.67**(hits.length-1-i)))
+  }
+  return glow
+}
 
 // Hardware report order observed on the OMEN 16-am2xxx. X positions are
 // normalized to the compact preview. The gaming cluster overlaps the left.
@@ -35,6 +51,12 @@ export function omenZone(label,x){
   return x<.348?1:x<.79?2:3
 }
 export function omenSampler(id,t,hits){
+  if(id===typingRipple){
+    // Gaming inset → surround → center → right. From center, spread
+    // toward both sides and finish with the inset.
+    return omenPoints.map((_,slot)=>typingWave(t,hits,h=>
+      Math.abs(slot-(h.slot??omenZone('',h.x)))*.255))
+  }
   const projected=hits.map(h=>{
     const [x,y]=omenPoints[h.slot??omenZone('',h.x)]
     return {x,y,t:h.t}
@@ -71,6 +93,7 @@ export function zone(x,count){
   return (Math.min(count-1,Math.floor(x*count))+.5)/count
 }
 export function field(id,x,y,t,hits,sequence){
+  if(id===typingRipple)return typingWave(t,hits,h=>Math.hypot(x-h.x,.39*(y-h.y))*1.12)
   const tau=Math.PI*2
   let phase=x*1.1+y*.14-t*.34
   let intensity=.16+.84*(.5+.5*Math.cos(tau*phase))**2

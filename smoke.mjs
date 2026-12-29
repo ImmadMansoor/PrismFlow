@@ -48,10 +48,10 @@ await page.setInputFiles('#preset',preset)
 await page.waitForFunction(()=>document.querySelector('#title').textContent==='Ripple')
 await page.selectOption('#layout','4')
 await page.selectOption('#group','reactive')
-assert.equal(await page.locator('#effects button:visible').count(),9)
+assert.equal(await page.locator('#effects button:visible').count(),10)
 await page.selectOption('#group','all')
 const buttons=page.locator('#effects button')
-assert.equal(await buttons.count(),20)
+assert.equal(await buttons.count(),21)
 for(const b of await buttons.all()){
   await b.click()
   await page.keyboard.press('j')
@@ -111,5 +111,6 @@ assert.ok(await page.evaluate(()=>document.body.scrollWidth<=390))
 assert.deepEqual(errors,[])
 console.log('Smoke passed')
 }finally{await browser.close()}
+
 
 

@@ -1,4 +1,4 @@
-import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler} from './engine.js'
+import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple} from './engine.js'
 import {video,videoColor,importVideo} from './video.js'
 const $=id=>document.getElementById(id)
 const keys=[],codes=new Map()
@@ -42,7 +42,8 @@ rows.forEach((row,j)=>{
 })
 document.addEventListener('keydown',e=>{
   if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||id===5||id===-1)return
-  const xy=/^Numpad/.test(e.code)?[.95,.5,3]:codes.get(e.code)||codes.get(e.key===' '?'space':e.key.toLowerCase())
+  const physical=e.code.replace(/^(Key|Digit)/,'').toLowerCase()
+  const xy=/^Numpad/.test(e.code)?[.95,.5,3]:codes.get(e.code)||codes.get(physical)||codes.get(e.key===' '?'space':e.key.toLowerCase())
   if(xy){e.preventDefault();hit(...xy)}
 })
 function settings(){
@@ -82,7 +83,8 @@ function select(i,p){
   $('import').classList.toggle('active',i===-1)
   if(p){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
-  if(reactive(i))hit()
+  if(i===typingRipple)$('hint').textContent='Type to light a zone. Stop typing and it fades.'
+  else if(reactive(i))hit()
   if(i===-1)video.currentTime=0
   play(true)
 }
@@ -101,6 +103,7 @@ effects.forEach(([name,,a,b],i)=>{
   canvas.setAttribute('aria-hidden','true')
   thumbnails.push({canvas,ctx:canvas.getContext('2d'),colors:chroma.scale(['#0a0b18',b,a]).colors(64)})
   btn.append(canvas,document.createTextNode(name))
+  if(i===typingRipple)btn.style.order='-1'
   btn.onclick=()=>{select(i);btn.blur()}
   $('effects').append(btn)
   observe.observe(canvas)
@@ -262,7 +265,7 @@ function connectLive(d){
     post({id:d.id})
     focusLive()
     syncLive()
-    if(reactive(id))post({type:'hit',slot:2})
+    if(reactive(id)&&id!==typingRipple)post({type:'hit',slot:2})
     if($('typing').checked)$('typing').onchange()
   }
   ws.onmessage=({data})=>{
@@ -305,8 +308,25 @@ async function scan(){
     for(const d of devices){
       const b=document.createElement('button')
       b.textContent='Stream to '+d.name+(d.native?'':' ('+d.points.length+' LEDs)')
-      b.onclick=()=>{output(d);$('devices').close();$('connect').blur();if(reactive(id))hit()}
+      b.onclick=()=>{output(d);$('devices').close();$('connect').blur();if(reactive(id)&&id!==typingRipple)hit()}
       $('list').append(b)
+      if(d.live){
+        const quick=document.createElement('button')
+        quick.className='primary'
+        quick.textContent='Start typing ripple in all apps'
+        quick.onclick=()=>{
+          clearFilters()
+          select(typingRipple)
+          output(d)
+          $('typing').checked=true
+          $('typing').onchange()
+          $('devices').close()
+          $('connect').blur()
+        }
+        const note=document.createElement('small')
+        note.textContent='Uses keyboard activity only. No key names or text. Outside PrismFlow the wave starts in the middle.'
+        $('list').append(quick,note)
+      }
     }
   }catch(e){$('message').textContent=e.message}
   finally{$('scan').disabled=false}
@@ -443,7 +463,7 @@ function tick(now){
     else api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)
   }
 }
-select(0)
+select(location.hash==='#typing'?typingRipple:0)
 drawThumbs(.55,true)
 new ResizeObserver(()=>{nextDraw=0}).observe(sky)
 tick(performance.now())

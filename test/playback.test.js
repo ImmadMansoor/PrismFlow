@@ -1,7 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {renderer} from '../playback.js'
-import {effects} from '../public/engine.js'
+import {effects,typingRipple} from '../public/engine.js'
+
+test('typing ripple waits, starts in the hit zone, spreads and fades',()=>{
+  const p=renderer()
+  p.update({...base,effect:typingRipple},0)
+  const idle=p.colors(0)
+  assert.ok(idle.every(c=>c[0]<5))
+  assert.deepEqual(p.colors(2400),idle)
+  p.hit(0,2400)
+  for(let slot=0;slot<4;slot++){
+    const sample=p.colors(2400+slot*255)
+    assert.equal(sample[slot][0],255)
+    if(slot<3)assert.ok(sample[slot+1][0]<5)
+  }
+  assert.deepEqual(p.colors(3900),idle)
+  p.hit(2,4000)
+  assert.equal(p.colors(4000)[2][0],255)
+  const wave=p.colors(4300)
+  assert.equal(wave[1][0],255)
+  assert.equal(wave[3][0],255)
+})
 
 const base={effect:0,time:0,speed:1,playing:true,palette:Array.from({length:256},(_,n)=>[n,n,n])}
 test('all built-in effects render independently of browser ticks',()=>{
