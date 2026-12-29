@@ -2,25 +2,32 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {makeBridge} from './hardware.js'
 import {makeOmen} from './omen.js'
+import {attachPlayback} from './playback.js'
 
 const bridge=makeBridge()
 const omen=makeOmen()
 process.on('exit',()=>omen.close())
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>process.exit())
+for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{
+  playback.stop()
+  server.close()
+  bridge.close()
+  omen.close()
+})
 async function scan(){
+  if(playback.busy())throw Error('OMEN is busy. Stop the other stream or wait a moment and scan again.')
   let native,reason
   try{native=omen.scan()}catch(e){reason=e.message}
   try{
     const devices=await bridge.scan()
-    if(native)devices.unshift(native)
+    if(native)devices.unshift({...native,live:true})
     if(!devices.length&&reason)throw Error(reason)
     return devices
   }catch(e){
-    if(native)return [native]
+    if(native)return [{...native,live:true}]
     throw Error(reason||e.message)
   }
 }
-const host='127.0.0.1:5173'
+const host='127.0.0.1:5174'
 const assets={
   '/fizz.js':'public/fizz.js',
   '/perspective.js':'node_modules/perspective-transform/dist/perspective-transform.js',
@@ -32,8 +39,8 @@ const assets={
   '/license':'LICENSE','/notices':'NOTICES.md'
 }
 const types={html:'text/html',css:'text/css',js:'text/javascript',woff2:'font/woff2'}
-createServer(async(req,res)=>{
-  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; frame-ancestors 'none'; object-src 'none'")
+const server=createServer(async(req,res)=>{
+  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' ws://127.0.0.1:5174; style-src 'self' 'unsafe-inline'; media-src blob:; frame-ancestors 'none'; object-src 'none'")
   res.setHeader('Cache-Control','no-store')
   if(req.headers.host!==host){res.writeHead(403).end();return}
   const path=req.url
@@ -68,5 +75,8 @@ createServer(async(req,res)=>{
     }
     else res.writeHead(404).end()
   }catch(err){res.writeHead(400).end(JSON.stringify({error:err.message}))}
-}).listen(5173,'127.0.0.1',()=>console.log('PrismFlow  http://'+host))
+})
+const playback=attachPlayback(server,host,omen)
+server.listen(5174,'127.0.0.1',()=>console.log('PrismFlow  http://'+host))
+
 

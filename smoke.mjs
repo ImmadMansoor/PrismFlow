@@ -7,7 +7,7 @@ page.setDefaultTimeout(5000)
 const errors=[]
 page.on('pageerror',e=>{errors.push(e);console.error(e)})
 page.on('console',m=>{if(m.type()==='error')console.log(m.text())})
-await page.goto('http://127.0.0.1:5173')
+await page.goto('http://127.0.0.1:5174')
 await page.waitForSelector('.key')
 await page.waitForTimeout(350)
 const colors=()=>page.locator('.key').evaluateAll(keys=>new Set(keys.map(k=>k.style.getPropertyValue('--c'))).size)
@@ -111,4 +111,5 @@ assert.ok(await page.evaluate(()=>document.body.scrollWidth<=390))
 assert.deepEqual(errors,[])
 console.log('Smoke passed')
 }finally{await browser.close()}
+
 

@@ -11,7 +11,7 @@ npm ci --ignore-scripts
 npm start
 ```
 
-Visit http://127.0.0.1:5173 and keep the server running. Ctrl+C stops the server.
+Visit http://127.0.0.1:5174 and keep the server running. Ctrl+C stops the server.
 
 Search by effect name or filter the animated thumbnails by category. Use the expand button beside the layout selector for a distraction-free preview. Press Escape to return. Swap the two colors with the arrow button. The background follows the selected palette. The system reduced-motion preference freezes decorative waves and thumbnails while keeping the keyboard preview interactive.
 
@@ -36,7 +36,13 @@ Choose **Connect keyboard** and then **Stream to HP OMEN · 4 zones**. The nativ
 
 Select Tidal wave to check continuous movement, then Outward ripple and press A or J in the focused tab. Use **Calibrate colors** below the controls if the colors differ. Pick what you see on the keyboard for each of the two tests. This corrects RGB channel permutations locally in your browser. It cannot repair mixed colors, reordered zones or competing lighting apps. If another controller overrides the effect, stop its keyboard animation first.
 
-Stop streaming returns the lamp array to autonomous mode. The exact previous color cannot be read back. Hiding or closing the tab also stops the stream, with a two-second server timeout for lost clients. A forced server termination can prevent cleanup. The optional command `node tools/omen-live.mjs` runs a real keyboard test using Chrome. The ordinary test suite uses mock hardware.
+Stop streaming returns the lamp array to autonomous mode. The exact previous color cannot be read back. The 20 built-in OMEN effects continue when you switch tabs or minimize the browser. Keep the studio tab open. Video playback, calibration, zone checks and OpenRGB still require a visible tab. Closing the tab or stopping the stream ends the session. WebSocket disconnection or missed heartbeats release the controller. The driver worker also has a two-second timeout for lost frames. A forced server termination can prevent cleanup. The optional command `node tools/omen-live.mjs` runs a real keyboard test using Chrome. The ordinary test suite uses mock hardware.
+
+### Background typing on Windows
+
+With the OMEN connected, select Outward ripple, then enable **React to typing in other apps** below the effect controls. Wait for the On indicator and switch to another app. This option starts off on each connection. Uncheck it or stop streaming to close the listener. A paused effect holds still. Solid and imported video do not react.
+
+A local Windows PowerShell helper registers for keyboard notifications using Windows Forms. It ignores the message payload. It sends an anonymous pulse at most once per 140 ms. Repeats and releases can also pulse. No key names, typed text or application titles are collected. Background pulses start in the middle zone. Focused typing uses the mapped zone instead. If the helper is unavailable, built-in animations still run.
 
 ### Other keyboards
 
@@ -54,12 +60,14 @@ Run `npm test` for engine and mocked SDK tests. With Chrome installed and the st
 
 - public/engine.js defines the normalized effect field, zone projection and video sampling.
 - public/video.js handles browser decoding and four-corner mapping.
-- public/app.js controls preview and output. Only RGB frames and temporary device IDs are sent to the local bridge.
+- public/app.js controls preview and output. The local bridge receives temporary device IDs, lighting parameters, focus state, in-page lighting zone triggers and manual RGB frames.
+- playback.js uses ws to keep the local renderer alive. output-worker.js serializes blocking OMEN writes, so there is only one pending physical update at a time.
 - hardware.js adapts [openrgb-sdk](https://github.com/mola19/openrgb-sdk). To add a backend, implement discovery, explicit selection, validated frame updates and invalidation on hardware changes. Keep mock tests for each layout.
 - Local assets use [chroma.js](https://github.com/gka/chroma.js), [perspective-transform](https://github.com/jlouthan/perspective-transform), [Lucide](https://lucide.dev/) and [Inter](https://rsms.me/inter/).
 
 ## License
 
 Project code uses AGPL-3.0-only. See LICENSE and NOTICES.md. Dependencies keep their upstream licenses. Review source provenance, compatibility and notice requirements before incorporating additional code. Keep the complete corresponding source available when distributing builds. This local development server is intended for loopback use only.
+
 
 

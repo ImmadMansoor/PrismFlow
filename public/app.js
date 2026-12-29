@@ -15,6 +15,10 @@ function hit(x=.5,y=.5,slot){
   hits.push({x,y,t,slot})
   hits=hits.slice(-24)
   if(!playing) play(true)
+  if(device?.live&&id>=0&&!checking){
+    syncLive()
+    post({type:'hit',slot:slot??omenZone('',x)})
+  }
 }
 rows.forEach((row,j)=>{
   const el=document.createElement('div')
@@ -58,6 +62,7 @@ function settings(){
   if(id===5)palette[255]=chroma(a).rgb()
 }
 function select(i,p){
+  liveReset=true
   if(checking)checkZones(false)
   id=i;hits=[];t=0
   const [name,,a,b]=effects[i]||['Video loop',null,'#ffffff','#000000']
@@ -219,15 +224,73 @@ for(const b of $('answers').children)b.onclick=()=>{
   $('calibration').close()
   $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
 }
+let socket,signature='',liveReset=true,hiddenAt=null
+function post(data){
+  if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(data))
+}
+function syncLive(manual){
+  if(socket?.readyState!==WebSocket.OPEN)return
+  if(manual){
+    post({type:'manual',colors:manual})
+    signature=''
+    return
+  }
+  if(id<0||checking||$('calibration').open)return
+  const next=[id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order].join('/')
+  if(next===signature&&!liveReset)return
+  const scale=+$('brightness').value/100
+  post({type:'effect',effect:id,speed:+$('speed').value/100,time:t,playing,reset:liveReset,
+    palette:palette.map(rgb=>order.map(i=>Math.round(rgb[i]*scale)))})
+  signature=next;liveReset=false
+}
+function focusLive(){
+  post({type:'focus',focused:!document.hidden&&document.hasFocus()})
+}
+window.addEventListener('focus',focusLive)
+window.addEventListener('blur',focusLive)
+const defaultStatus='Built-in effects keep playing while minimized.'
+$('typing').onchange=()=>{
+  $('activityState').textContent=$('typing').checked?'Starting local keyboard activity…':defaultStatus
+  post({type:'activity',enabled:$('typing').checked})
+  $('typing').blur()
+}
+function connectLive(d){
+  liveReset=true;signature=''
+  const ws=socket=new WebSocket('ws://'+location.host+'/live')
+  ws.onopen=()=>{
+    if(socket!==ws)return ws.close()
+    post({id:d.id})
+    focusLive()
+    syncLive()
+    if(reactive(id))post({type:'hit',slot:2})
+    if($('typing').checked)$('typing').onchange()
+  }
+  ws.onmessage=({data})=>{
+    if(socket!==ws)return
+    if(data.startsWith('frames:'))$('info').dataset.frames=data.slice(7)
+    if(data==='activity-ready'&&$('typing').checked)$('activityState').textContent='On · Activity only. No key names or text. Ripples start in the middle.'
+    if(data==='activity-error'){
+      $('typing').checked=false
+      $('activityState').textContent='Keyboard activity unavailable. Lighting continues.'
+    }
+  }
+  ws.onclose=()=>{if(socket===ws)output(null,'OMEN disconnected. Scan again.')}
+}
 function output(d,msg){
+  if(socket){socket.close();socket=null}
+  $('background').hidden=!d?.live
+  $('typing').checked=false
+  $('activityState').textContent=defaultStatus
+  delete $('info').dataset.frames
   verify.hidden=!d?.native
   if(checking)checkZones(false)
   $('calibrate').hidden=!d?.native
   if(!d)$('calibration').close()
-  if(device?.native&&!d){
+  if(device?.native&&!device.live&&!d){
     fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:device.id})}).catch(()=>{})
   }
   device=d
+  if(d?.live)connectLive(d)
   if(d?.native)$('layout').value='omen'
   $('layout').disabled=!!d?.native
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
@@ -253,7 +316,18 @@ $('connect').onclick=()=>{
   $('devices').showModal();scan()
 }
 $('scan').onclick=scan
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&device)output(null)})
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    hiddenAt=performance.now()
+    if(device&&(!device.live||id<0||checking||$('calibration').open))output(null)
+    else if(device)syncLive()
+  }else if(hiddenAt!==null){
+    last=performance.now()
+    if(playing&&device?.live)t+=(last-hiddenAt)*$('speed').value/100000
+    hiddenAt=null
+  }
+  focusLive()
+})
 window.addEventListener('pagehide',()=>{if(device)output(null)})
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const sky=$('atmosphere'),brush=sky.getContext('2d')
@@ -311,6 +385,7 @@ function drawThumbs(clock,initial=false){
 }
 function tick(now){
   requestAnimationFrame(tick)
+  if(document.hidden)return
   if(playing)t+=Math.min(100,now-last)*$('speed').value/100000
   last=now
   if(now-painted<30)return
@@ -353,7 +428,9 @@ function tick(now){
     if(!n||!cache.has(z))cache.set(z,'rgb('+color(x,y,n).join(',')+')')
     b.style.setProperty('--c',cache.get(z))
   }
-  if(device&&!busy&&now-sent>=65){
+  if(device?.live&&id>=0&&!checking&&!$('calibration').open){
+    syncLive()
+  }else if(device&&!busy&&now-sent>=65){
     busy=true;sent=now
     const count=device.points.length
     const colors=device.points.map(([x,y],slot)=>{
@@ -362,7 +439,8 @@ function tick(now){
       if($('calibration').open)return reading.length?[0,180,0]:[180,0,0]
       return order.map(i=>rgb[i])
     })
-    api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)
+    if(device.live){syncLive(colors);busy=false}
+    else api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)
   }
 }
 select(0)

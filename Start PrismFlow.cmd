@@ -1,18 +1,19 @@
 @echo off
 cd /d "%~dp0"
-if not exist node_modules\node-hid (
+if not exist node_modules\ws (
   call npm.cmd ci --ignore-scripts
   if errorlevel 1 (
     pause
     exit /b 1
   )
 )
-node -e "fetch('http://127.0.0.1:5173/').then(r=>r.text()).then(t=>process.exit(t.includes('PrismFlow')?0:1)).catch(()=>process.exit(1))"
+node -e "fetch('http://127.0.0.1:5174/').then(r=>r.text()).then(t=>process.exit(t.includes('PrismFlow')?0:1)).catch(()=>process.exit(1))"
 if not errorlevel 1 (
-  start "" http://127.0.0.1:5173
+  start "" http://127.0.0.1:5174
   exit /b
 )
-start "" /b node -e "setTimeout(()=>require('child_process').execFile('explorer.exe',['http://127.0.0.1:5173']),1100)"
+start "" /b node -e "setTimeout(()=>require('child_process').execFile('explorer.exe',['http://127.0.0.1:5174']),1100)"
 node server.js
 pause
+
 

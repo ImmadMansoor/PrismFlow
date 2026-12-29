@@ -4,27 +4,49 @@ import assert from 'node:assert/strict'
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
   const page=await browser.newPage()
-  page.setDefaultTimeout(10000)
-  let frames=0,failed=0
-  page.on('response',r=>{
-    if(r.url().endsWith('/frame'))r.ok()?frames++:failed++
+  page.setDefaultTimeout(12000)
+  let frames=0,errors=[],closed=false
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('websocket',ws=>{
+    ws.on('framereceived',({payload})=>{
+      if(payload.startsWith('frames:'))frames=Number(payload.slice(7))
+    })
+    ws.on('close',()=>{closed=true})
   })
-  await page.goto('http://127.0.0.1:5173/')
+  await page.goto('http://127.0.0.1:5174/')
   await page.click('#connect')
   await page.locator('#list button').filter({hasText:'HP OMEN'}).click()
   assert.equal(await page.inputValue('#layout'),'omen')
-  await page.waitForTimeout(3300)
-  console.log('Tidal wave',frames)
+  await page.waitForFunction(()=>Number(document.getElementById('info').dataset.frames)>=1)
+  assert.equal(await page.isChecked('#typing'),false)
+  const session=await page.context().newCDPSession(page)
   const first=frames
+  await session.send('Page.setWebLifecycleState',{state:'frozen'})
+  await page.waitForTimeout(3200)
+  await session.send('Page.setWebLifecycleState',{state:'active'})
+  await page.waitForTimeout(200)
+  console.log('Frame counter before / after frozen tab',first,frames)
+  assert.ok(frames>=first+8)
   await page.getByText('Outward ripple',{exact:true}).first().click()
-  for(const key of ['a','f','j','m']){
+  const before=frames
+  for(const key of ['a','g','j','Enter']){
     await page.keyboard.press(key)
-    await page.waitForTimeout(860)
+    await page.waitForTimeout(720)
   }
-  const stop=page.waitForResponse(r=>r.url().endsWith('/stop'))
+  assert.ok(frames>before)
+  console.log('Ripple counter',frames)
+  await page.click('#play')
+  assert.equal(await page.textContent('#mode'),'Paused')
+  await page.check('#typing')
+  await page.waitForFunction(()=>document.getElementById('activityState').textContent.startsWith('On'))
+  console.log('Listener registered while playback paused')
   await page.click('#connect')
-  assert.ok((await stop).ok())
-  console.log('Ripple frames',frames-first,'failed',failed)
-  assert.ok(first>0&&frames>first&&failed===0)
+  await page.waitForTimeout(500)
+  assert.ok(closed)
+  assert.equal(await page.isChecked('#typing'),false)
+  await page.click('#connect')
+  await page.waitForSelector('#list button')
+  assert.deepEqual(errors,[])
+  console.log('Closed cleanly')
 }finally{await browser.close()}
 
