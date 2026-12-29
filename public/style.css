@@ -94,4 +94,10 @@ dialog form{float:right}dialog form button{padding:4px 10px;font-size:18px}p{lin
 
 
 footer{flex-wrap:wrap}footer button{font-size:12px;min-height:32px;padding:4px 10px}
-#background{display:flex;gap:10px 24px;align-items:center;flex-wrap:wrap;padding:0 5px;font-size:13px}#background label{display:flex;gap:8px;align-items:center;cursor:pointer}#typing{width:17px;height:17px;accent-color:var(--lilac)}#activityState{color:var(--sub);font-size:12px}
+#background{display:flex;gap:10px 20px;align-items:center;flex-wrap:wrap;padding:0 5px;font-size:13px}#background label{display:flex;gap:8px;align-items:center;cursor:pointer}#typing,#persistTray,#useFallback{width:17px;height:17px;accent-color:var(--lilac)}#activityState{color:var(--sub);font-size:12px}
+.fallback-opt input[type=color]{width:22px;height:20px;border-radius:4px;vertical-align:middle}
+.fallback-opt input[type=color]:disabled{opacity:.35;cursor:default}
+.handoff{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 15px;border-radius:12px;border:1px solid #353a54;background:#151828;color:#c7cde2;font-size:12.5px;line-height:1.45}
+.handoff.warn{border-color:#825341;background:#261816;color:#ffd5c4}
+.handoff button{min-height:26px;padding:2px 8px;background:none;border:none;color:var(--sub)}
+.handoff button:hover{color:white}

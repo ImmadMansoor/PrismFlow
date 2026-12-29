@@ -26,7 +26,10 @@
 <div><label for="brightness"><i data-lucide="sun"></i>Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
 </div></section>
 <div id="background" hidden><label><input id="typing" type="checkbox" autocomplete="off"> React to typing in other apps</label>
+<label><input id="persistTray" type="checkbox" autocomplete="off"> Keep running in tray on close</label>
+<label class="fallback-opt"><input id="useFallback" type="checkbox" autocomplete="off"> Fallback color on Stop <input id="fallbackColor" type="color" value="#1e2a4a" aria-label="Fallback static color on Stop" disabled></label>
 <span id="activityState" role="status">Built-in effects keep playing while minimized.</span></div>
+<div id="handoff" class="handoff" hidden role="status"><span id="handoffText"></span><button id="dismissHandoff" type="button" aria-label="Dismiss handoff note">×</button></div>
 <footer><span id="info">Simulator only · No device connected</span><button id="calibrate" hidden>Calibrate colors</button><a href="/license" target="_blank">AGPL-3.0</a> <a href="/notices" target="_blank">Credits</a></footer>
 <dialog id="calibration"><form method="dialog"><button aria-label="Cancel">×</button></form>
 <h2>OMEN color check</h2><p id="question"></p><div id="answers" class="actions">

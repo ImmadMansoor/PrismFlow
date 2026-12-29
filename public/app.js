@@ -227,12 +227,34 @@ for(const b of $('answers').children)b.onclick=()=>{
   $('calibration').close()
   $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
 }
-let socket,signature='',liveReset=true,hiddenAt=null
+let socket,signature='',liveReset=true,hiddenAt=null,releasing=false
 function post(data){
   if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(data))
 }
+function getFallbackRgb(){
+  if(!$('useFallback').checked)return undefined
+  const rgb=chroma($('fallbackColor').value).rgb().map(Math.round)
+  return order.map(i=>rgb[i])
+}
+function showHandoff(text,warn=false){
+  $('handoffText').textContent=text
+  $('handoff').classList.toggle('warn',warn)
+  $('handoff').hidden=false
+}
+function hideHandoff(){
+  $('handoff').hidden=true
+}
+$('dismissHandoff').onclick=hideHandoff
+$('useFallback').onchange=()=>{
+  $('fallbackColor').disabled=!$('useFallback').checked
+  $('useFallback').blur()
+}
+$('persistTray').onchange=()=>{
+  post({type:'persist',enabled:$('persistTray').checked})
+  $('persistTray').blur()
+}
 function syncLive(manual){
-  if(socket?.readyState!==WebSocket.OPEN)return
+  if(socket?.readyState!==WebSocket.OPEN||releasing)return
   if(manual){
     post({type:'manual',colors:manual})
     signature=''
@@ -257,43 +279,95 @@ $('typing').onchange=()=>{
   post({type:'activity',enabled:$('typing').checked})
   $('typing').blur()
 }
-function connectLive(d){
-  liveReset=true;signature=''
+function applySessionState(msg){
+  if(typeof msg.frames==='number'&&msg.frames>0)$('info').dataset.frames=String(msg.frames)
+  if(typeof msg.persistInTray==='boolean')$('persistTray').checked=msg.persistInTray
+  if(msg.activity==='on')$('activityState').textContent='On · Activity only (key-down). No key names or text. Ripples start in the middle.'
+  else if(msg.activity==='off'&&!$('typing').checked)$('activityState').textContent=defaultStatus
+  if(msg.state==='releasing'){
+    releasing=true
+    $('status').textContent='Releasing…'
+    $('connect').disabled=true
+    $('info').textContent=msg.message||'Releasing HP OMEN…'
+  }else if(msg.state==='released'){
+    releasing=false
+    $('connect').disabled=false
+    const note=msg.message||'Released · OMEN Lighting returned to autonomous mode.'
+    output(null,note,true)
+    showHandoff(note+' To return to HP OMEN Light Studio animations, open OMEN Gaming Hub → Lighting → Configure with OMEN Light Studio.')
+  }else if(msg.state==='release_unconfirmed'){
+    releasing=false
+    $('connect').disabled=false
+    const note=msg.message||'Release unconfirmed · Stop or reconnect to verify hardware state.'
+    output(null,note,true)
+    showHandoff(note+' If lighting looks stuck, reconnect once and click Stop, or reopen OMEN Gaming Hub → Lighting.',true)
+  }
+}
+function connectLive(d,reattach=false){
+  liveReset=!reattach;signature='';releasing=false
+  hideHandoff()
   const ws=socket=new WebSocket('ws://'+location.host+'/live')
   ws.onopen=()=>{
     if(socket!==ws)return ws.close()
-    post({id:d.id})
+    if(reattach)post({type:'attach'})
+    else post({id:d.id,name:d.name})
     focusLive()
-    syncLive()
-    if(reactive(id)&&id!==typingRipple)post({type:'hit',slot:2})
-    if($('typing').checked)$('typing').onchange()
+    if(!reattach){
+      syncLive()
+      if(reactive(id)&&id!==typingRipple)post({type:'hit',slot:2})
+      if($('typing').checked)$('typing').onchange()
+      if($('persistTray').checked)$('persistTray').onchange()
+    }
   }
   ws.onmessage=({data})=>{
     if(socket!==ws)return
-    if(data.startsWith('frames:'))$('info').dataset.frames=data.slice(7)
-    if(data==='activity-ready'&&$('typing').checked)$('activityState').textContent='On · Activity only. No key names or text. Ripples start in the middle.'
+    if(typeof data==='string'&&data.startsWith('frames:')){$('info').dataset.frames=data.slice(7);return}
+    if(data==='activity-ready'&&$('typing').checked){
+      $('activityState').textContent='On · Activity only (key-down). No key names or text. Ripples start in the middle.'
+      return
+    }
     if(data==='activity-error'){
       $('typing').checked=false
       $('activityState').textContent='Keyboard activity unavailable. Lighting continues.'
+      return
     }
+    try{
+      const msg=JSON.parse(data)
+      if(msg.type==='status')applySessionState(msg)
+    }catch{}
   }
-  ws.onclose=()=>{if(socket===ws)output(null,'OMEN disconnected. Scan again.')}
+  ws.onclose=()=>{if(socket===ws&&!releasing)output(null,'OMEN disconnected. Scan again.',true)}
 }
-function output(d,msg){
-  if(socket){socket.close();socket=null}
+function stopActiveDevice(){
+  if(!device)return
+  if(device.live&&socket?.readyState===WebSocket.OPEN){
+    releasing=true
+    $('status').textContent='Releasing…'
+    $('connect').disabled=true
+    $('info').textContent='Releasing '+device.name+'…'
+    post({type:'stop',fallbackColor:getFallbackRgb()})
+    return
+  }
+  output(null)
+}
+function output(d,msg,alreadyStopped=false){
+  if(socket){const s=socket;socket=null;if(s.readyState<2)s.close()}
+  releasing=false
+  $('connect').disabled=false
   $('background').hidden=!d?.live
   $('typing').checked=false
+  $('persistTray').checked=false
   $('activityState').textContent=defaultStatus
   delete $('info').dataset.frames
   verify.hidden=!d?.native
   if(checking)checkZones(false)
   $('calibrate').hidden=!d?.native
   if(!d)$('calibration').close()
-  if(device?.native&&!device.live&&!d){
-    fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:device.id})}).catch(()=>{})
+  if(device?.native&&!device.live&&!d&&!alreadyStopped){
+    fetch('/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:device.id,fallbackColor:getFallbackRgb()})}).catch(()=>{})
   }
   device=d
-  if(d?.live)connectLive(d)
+  if(d?.live)connectLive(d,Boolean(d.reattach))
   if(d?.native)$('layout').value='omen'
   $('layout').disabled=!!d?.native
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
@@ -332,14 +406,14 @@ async function scan(){
   finally{$('scan').disabled=false}
 }
 $('connect').onclick=()=>{
-  if(device)return output(null)
+  if(device)return stopActiveDevice()
   $('devices').showModal();scan()
 }
 $('scan').onclick=scan
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
     hiddenAt=performance.now()
-    if(device&&(!device.live||id<0||checking||$('calibration').open))output(null)
+    if(device&&(!device.live||id<0||checking||$('calibration').open))stopActiveDevice()
     else if(device)syncLive()
   }else if(hiddenAt!==null){
     last=performance.now()
@@ -348,7 +422,9 @@ document.addEventListener('visibilitychange',()=>{
   }
   focusLive()
 })
-window.addEventListener('pagehide',()=>{if(device)output(null)})
+window.addEventListener('pagehide',()=>{
+  if(device&&(!$('persistTray').checked||!device.live))output(null)
+})
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const sky=$('atmosphere'),brush=sky.getContext('2d')
 let nextDraw=0,nextThumb=0
@@ -466,5 +542,13 @@ function tick(now){
 select(location.hash==='#typing'?typingRipple:0)
 drawThumbs(.55,true)
 new ResizeObserver(()=>{nextDraw=0}).observe(sky)
+fetch('/session').then(r=>r.ok?r.json():null).then(s=>{
+  if(s?.state==='streaming'&&s.device){
+    if(s.effect&&Number.isInteger(s.effect.effect))select(s.effect.effect)
+    output({...s.device,reattach:true},'Reconnected to '+s.device.name)
+    $('persistTray').checked=Boolean(s.persistInTray)
+    $('typing').checked=s.activity==='on'||s.activity==='starting'
+  }
+}).catch(()=>{})
 tick(performance.now())
 

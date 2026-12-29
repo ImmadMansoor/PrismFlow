@@ -6,15 +6,29 @@ import {attachPlayback} from './playback.js'
 
 const bridge=makeBridge()
 const omen=makeOmen()
+const appMode=process.env.PRISMFLOW_APP==='1'
+let shuttingDown=false
+
+async function shutdown(code=0){
+  if(shuttingDown)return
+  shuttingDown=true
+  try{
+    await Promise.race([
+      playback.stop({reason:'shutdown'}),
+      new Promise(resolve=>setTimeout(resolve,2800))
+    ])
+  }finally{
+    server.close()
+    bridge.close()
+    omen.close()
+    process.exit(code)
+  }
+}
 process.on('exit',()=>omen.close())
-for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{
-  playback.stop()
-  server.close()
-  bridge.close()
-  omen.close()
-})
+for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(0)})
+
 async function scan(){
-  if(playback.busy())throw Error('OMEN is busy. Stop the other stream or wait a moment and scan again.')
+  if(playback.busy())throw Error('OMEN is busy. Stop the active stream or wait a moment and scan again.')
   let native,reason
   try{native=omen.scan()}catch(e){reason=e.message}
   try{
@@ -27,6 +41,7 @@ async function scan(){
     throw Error(reason||e.message)
   }
 }
+
 const host='127.0.0.1:5174'
 const assets={
   '/fizz.js':'public/fizz.js',
@@ -39,12 +54,29 @@ const assets={
   '/license':'LICENSE','/notices':'NOTICES.md'
 }
 const types={html:'text/html',css:'text/css',js:'text/javascript',woff2:'font/woff2'}
+
+function authorizedPost(req){
+  if(req.method!=='POST'||req.headers['content-type']!=='application/json')return false
+  if(req.headers.origin==='http://'+host)return true
+  return !req.headers.origin&&req.headers['x-prismflow-client']==='native-tray'
+}
+
 const server=createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' ws://127.0.0.1:5174; style-src 'self' 'unsafe-inline'; media-src blob:; frame-ancestors 'none'; object-src 'none'")
   res.setHeader('Cache-Control','no-store')
   if(req.headers.host!==host){res.writeHead(403).end();return}
-  const path=req.url
+  const path=new URL(req.url,'http://'+host).pathname
   if(path==='/favicon.ico'){res.writeHead(204).end();return}
+  if(req.method==='GET'&&path==='/health'){
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+      ok:true,version:'0.8.0',pid:process.pid,appMode,session:playback.status()
+    }))
+    return
+  }
+  if(req.method==='GET'&&path==='/session'){
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(playback.status()))
+    return
+  }
   if(req.method==='GET' && Object.hasOwn(assets,path)){
     try{
       const data=await readFile(new URL(assets[path],import.meta.url))
@@ -52,7 +84,7 @@ const server=createServer(async(req,res)=>{
     }catch{res.writeHead(404).end()}
     return
   }
-  if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){
+  if(!authorizedPost(req)){
     res.writeHead(403).end();return
   }
   res.setHeader('Content-Type','application/json')
@@ -62,21 +94,36 @@ const server=createServer(async(req,res)=>{
       body+=chunk
       if(body.length>50000)throw Error('Frame too large')
     }
+    const packet=body?JSON.parse(body):{}
     if(path==='/scan') res.end(JSON.stringify(await scan()))
     else if(path==='/frame'){
-      const packet=JSON.parse(body)
       if(omen.owns(packet.id))omen.send(packet)
       else bridge.send(packet)
       res.end('{}')
     }
     else if(path==='/stop'){
-      if(omen.owns(JSON.parse(body).id))omen.close()
-      res.end('{}')
+      if(omen.owns(packet.id))res.end(JSON.stringify(omen.close({fallbackColor:packet.fallbackColor})))
+      else res.end(JSON.stringify({released:true,fallbackApplied:false}))
+    }
+    else if(path==='/session/stop'){
+      const result=await playback.stop({fallbackColor:packet.fallbackColor,reason:packet.reason||'api_stop'})
+      res.end(JSON.stringify(result))
+    }
+    else if(path==='/session/pause'){
+      playback.setPlaying(packet.playing!==false)
+      res.end(JSON.stringify(playback.status()))
+    }
+    else if(path==='/session/tray'){
+      playback.setPersistInTray(packet.enabled===true)
+      res.end(JSON.stringify(playback.status()))
+    }
+    else if(path==='/shutdown'){
+      const result=await playback.stop({fallbackColor:packet.fallbackColor,reason:'tray_quit'})
+      res.end(JSON.stringify({ok:true,...result}))
+      setTimeout(()=>shutdown(0),30)
     }
     else res.writeHead(404).end()
   }catch(err){res.writeHead(400).end(JSON.stringify({error:err.message}))}
 })
 const playback=attachPlayback(server,host,omen)
 server.listen(5174,'127.0.0.1',()=>console.log('PrismFlow  http://'+host))
-
-

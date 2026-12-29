@@ -30,12 +30,31 @@ export function makeOmen(provider){
     report.set([6,Number(auto)])
     write(report)
   }
-  function close(){
+  function close(options={}){
     clearTimeout(watchdog)
     current=null
-    if(!handle)return
-    try{if(active)control(true)}
-    finally{active=false;const h=handle;handle=null;h.close()}
+    if(!handle)return {released:true,fallbackApplied:false}
+    let released=!active,fallbackApplied=false,error=null
+    try{
+      if(active){
+        if(Array.isArray(options.fallbackColor)&&options.fallbackColor.length===3&&
+          options.fallbackColor.every(v=>Number.isInteger(v)&&v>=0&&v<=255)){
+          write(frame([options.fallbackColor,options.fallbackColor,options.fallbackColor,options.fallbackColor]))
+          fallbackApplied=true
+        }
+        control(true)
+        released=true
+      }
+    }catch(e){
+      released=false
+      error=e.message
+    }finally{
+      active=false
+      const h=handle
+      handle=null
+      try{h.close()}catch(e){if(!error)error=e.message;released=false}
+    }
+    return {released,fallbackApplied,error}
   }
   function scan(){
     close()
