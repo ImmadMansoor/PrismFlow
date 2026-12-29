@@ -1,4 +1,4 @@
-import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple,overlayEffectIds,blendModes,sampleCompositeOmen,sampleCompositePoints} from './engine.js'
+import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple,overlayEffectIds,blendModes,audioModes,sampleCompositeOmen,sampleCompositePoints} from './engine.js'
 import {video,videoColor,importVideo} from './video.js'
 const $=id=>document.getElementById(id)
 const keys=[],codes=new Map()
@@ -57,6 +57,78 @@ function currentOverlay(){
     blend:$('overlayBlend').value
   }
 }
+function currentAudio(){
+  if(id<0||!$('audioOn').checked)return null
+  return {
+    enabled:true,
+    mode:$('audioMode').value,
+    color:chroma($('audioColor').value).rgb().map(Math.round),
+    sensitivity:+$('audioSens').value/100,
+    blend:$('audioBlend').value
+  }
+}
+let audioTelemetry={level:0,bass:0,mid:0,high:0,bands:[0,0,0,0,0,0,0,0],beatCount:0,beatAt:-1}
+let previewAudioWs=null
+function syncAudioSubscription(){
+  const want=id>=0&&$('audioOn').checked
+  if(device?.live&&socket?.readyState===WebSocket.OPEN){
+    post({type:'audio-sub',enabled:want})
+    if(previewAudioWs){try{previewAudioWs.close()}catch{};previewAudioWs=null}
+    return
+  }
+  if(!want){
+    if(previewAudioWs){try{previewAudioWs.close()}catch{};previewAudioWs=null}
+    audioTelemetry={level:0,bass:0,mid:0,high:0,bands:[0,0,0,0,0,0,0,0],beatCount:0,beatAt:-1}
+    $('audioMeterFill').style.width='0%'
+    $('audioBar').classList.remove('beat')
+    $('audioStatus').textContent='WASAPI loopback · System output only (no mic)'
+    return
+  }
+  if(previewAudioWs&&previewAudioWs.readyState<2)return
+  const ws=previewAudioWs=new WebSocket('ws://'+location.host+'/live')
+  ws.onopen=()=>{
+    if(previewAudioWs!==ws)return ws.close()
+    ws.send(JSON.stringify({type:'attach'}))
+    ws.send(JSON.stringify({type:'audio-sub',enabled:true}))
+  }
+  ws.onmessage=({data})=>{
+    if(previewAudioWs!==ws)return
+    try{handleAudioMessage(JSON.parse(data))}catch{}
+  }
+  ws.onclose=()=>{if(previewAudioWs===ws)previewAudioWs=null}
+}
+function handleAudioMessage(msg){
+  if(msg.type==='audio'){
+    const now=performance.now()
+    audioTelemetry.level=msg.level
+    audioTelemetry.bass=msg.bass
+    audioTelemetry.mid=msg.mid
+    audioTelemetry.high=msg.high
+    audioTelemetry.bands=msg.bands
+    audioTelemetry.beatCount=msg.beatCount||0
+    if(msg.beat)audioTelemetry.beatAt=now
+    $('audioMeterFill').style.width=Math.round(Math.min(1,msg.level*1.25)*100)+'%'
+    $('audioBar').classList.toggle('beat',audioTelemetry.beatAt>=0&&(now-audioTelemetry.beatAt)<150)
+  }else if(msg.type==='audio-status'){
+    if(msg.status==='on')$('audioStatus').textContent='Live · Listening to Windows playback (WASAPI loopback)'
+    else if(msg.status==='starting')$('audioStatus').textContent='Starting WASAPI loopback audio…'
+    else if(msg.status==='error')$('audioStatus').textContent='Audio capture unavailable on this device.'
+    else $('audioStatus').textContent='WASAPI loopback · System output only (no mic)'
+  }
+}
+function liveAudioState(now){
+  if(!$('audioOn').checked)return null
+  return {
+    level:audioTelemetry.level,
+    bass:audioTelemetry.bass,
+    mid:audioTelemetry.mid,
+    high:audioTelemetry.high,
+    bands:audioTelemetry.bands,
+    beatCount:audioTelemetry.beatCount,
+    beatAge:audioTelemetry.beatAt>=0?(now-audioTelemetry.beatAt)/1000:99,
+    beatPulse:audioTelemetry.beatAt>=0?Math.max(0,Math.exp(-(now-audioTelemetry.beatAt)/240)):0
+  }
+}
 function settings(){
   $('rate').value=(+$('speed').value/100).toFixed(2)+'×'
   $('level').value=$('brightness').value+'%'
@@ -65,13 +137,17 @@ function settings(){
   $('hexO').textContent=$('overlayColor').value.toUpperCase()
   $('overlayBar').classList.toggle('inactive',!$('overlayOn').checked)
   $('overlayBar').hidden=id===-1
+  $('audioSensVal').value=(+$('audioSens').value/100).toFixed(2)+'×'
+  $('hexAu').textContent=$('audioColor').value.toUpperCase()
+  $('audioBar').classList.toggle('inactive',!$('audioOn').checked)
+  $('audioBar').hidden=id===-1
   $('burst').disabled=(id===5&&!$('overlayOn').checked)||id===-1
   video.playbackRate=+$('speed').value/100
   const a=$('first').value,b=$('second').value
   $('hexA').textContent=a.toUpperCase()
   $('hexB').textContent=b.toUpperCase()
   document.body.style.setProperty('--a',a)
-  for(const key of ['speed','brightness','overlayStrength','overlayDecay']){
+  for(const key of ['speed','brightness','overlayStrength','overlayDecay','audioSens']){
     const slider=$(key)
     slider.style.setProperty('--fill',100*(slider.value-slider.min)/(slider.max-slider.min)+'%')
   }
@@ -87,6 +163,14 @@ function applyOverlayControls(ov){
   $('overlayBlend').value=ov?.blend||'screen'
   $('overlayDecay').value=ov?.decay??100
 }
+function applyAudioControls(au){
+  $('audioOn').checked=Boolean(au?.enabled)
+  $('audioColor').value=au?.color||'#ff2458'
+  $('audioSens').value=au?.sensitivity??120
+  $('audioMode').value=au?.mode||'beat-pulse'
+  $('audioBlend').value=au?.blend||'screen'
+  syncAudioSubscription()
+}
 function select(i,p){
   liveReset=true
   if(checking)checkZones(false)
@@ -96,6 +180,7 @@ function select(i,p){
   $('first').value=p?.a||a;$('second').value=p?.b||b
   $('speed').value=p?.speed??100;$('brightness').value=p?.brightness??85
   applyOverlayControls(p?.overlay)
+  applyAudioControls(p?.audio)
   $('colors').style.visibility=i===-1?'hidden':'visible'
   $('second').disabled=i===5
   $('swap').disabled=i===5
@@ -179,11 +264,23 @@ function play(run){
   $('mode').textContent=run?'Live preview':'Paused'
   lucide.createIcons()
 }
-for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay'])$(name).oninput=settings
+for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay','audioColor','audioSens'])$(name).oninput=settings
 for(const name of ['overlayOn','overlayEffect','overlayBlend'])$(name).onchange=()=>{
   settings()
   if(name==='overlayOn'&&$('overlayOn').checked)hit()
   $(name).blur()
+}
+for(const name of ['audioOn','audioMode','audioBlend'])$(name).onchange=()=>{
+  settings()
+  syncAudioSubscription()
+  $(name).blur()
+}
+$('musicDrop').onclick=()=>{
+  select(0,{
+    a:'#0d3b66',b:'#081126',speed:85,brightness:95,
+    audio:{enabled:true,mode:'color-drop',color:'#ff2458',sensitivity:135,blend:'screen'}
+  })
+  $('musicDrop').blur()
 }
 $('violetIce').onclick=()=>{
   select(5,{
@@ -204,8 +301,9 @@ $('file').onchange=e=>{
 }
 $('save').onclick=()=>{
   const hasOverlay=$('overlayOn').checked
+  const hasAudio=$('audioOn').checked
   const preset={
-    version:hasOverlay?2:1,
+    version:hasAudio?3:hasOverlay?2:1,
     id,a:$('first').value,b:$('second').value,
     speed:+$('speed').value,brightness:+$('brightness').value
   }
@@ -219,6 +317,15 @@ $('save').onclick=()=>{
       decay:+$('overlayDecay').value
     }
   }
+  if(hasAudio){
+    preset.audio={
+      enabled:true,
+      mode:$('audioMode').value,
+      color:$('audioColor').value,
+      sensitivity:+$('audioSens').value,
+      blend:$('audioBlend').value
+    }
+  }
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob([JSON.stringify(preset,null,2)],{type:'application/json'}))
   link.download=effects[id][0]+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
@@ -229,16 +336,23 @@ $('preset').onchange=async e=>{
     const f=e.target.files[0];if(!f)return
     if(f.size>8192)throw Error()
     const p=JSON.parse(await f.text())
-    if(![1,2].includes(p.version)||!Number.isInteger(p.id)||!effects[p.id]||
+    if(![1,2,3].includes(p.version)||!Number.isInteger(p.id)||!effects[p.id]||
       ![p.a,p.b].every(c=>typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c))||
       !(Number.isFinite(p.speed)&&p.speed>=25&&p.speed<=200&&Number.isFinite(p.brightness)&&p.brightness>=0&&p.brightness<=100))throw Error()
-    if(p.version===2&&p.overlay){
+    if(p.version>=2&&p.overlay){
       const o=p.overlay
       if(typeof o.enabled!=='boolean'||!overlayEffectIds.includes(o.effect)||
         typeof o.color!=='string'||!/^#[0-9a-f]{6}$/i.test(o.color)||
         !blendModes.includes(o.blend)||
         !(Number.isFinite(o.strength)&&o.strength>=0&&o.strength<=100)||
         !(Number.isFinite(o.decay)&&o.decay>=50&&o.decay<=200))throw Error()
+    }
+    if(p.version>=3&&p.audio){
+      const au=p.audio
+      if(typeof au.enabled!=='boolean'||!audioModes.includes(au.mode)||
+        typeof au.color!=='string'||!/^#[0-9a-f]{6}$/i.test(au.color)||
+        !blendModes.includes(au.blend)||
+        !(Number.isFinite(au.sensitivity)&&au.sensitivity>=25&&au.sensitivity<=250))throw Error()
     }
     select(p.id,p)
   }catch{alert('Choose a valid PrismFlow JSON preset.')}
@@ -322,8 +436,10 @@ function syncLive(manual){
   }
   if(id<0||checking||$('calibration').open)return
   const ov=currentOverlay()
+  const au=currentAudio()
   const ovSig=ov?[ov.effect,...ov.color,ov.strength,ov.decay,ov.blend].join(','):'off'
-  const next=[id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order,ovSig].join('/')
+  const auSig=au?[au.mode,...au.color,au.sensitivity,au.blend].join(','):'off'
+  const next=[id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order,ovSig,auSig].join('/')
   if(next===signature&&!liveReset)return
   const scale=+$('brightness').value/100
   post({
@@ -336,6 +452,7 @@ function syncLive(manual){
     brightness:scale,
     order:device?.canCalibrate?order:[0,1,2],
     overlay:ov,
+    audio:au,
     palette:palette.map(rgb=>rgb.map(Math.round))
   })
   signature=next;liveReset=false
@@ -392,6 +509,7 @@ function connectLive(d,reattach=false){
       if($('typing').checked)$('typing').onchange()
       if($('persistTray').checked)$('persistTray').onchange()
     }
+    syncAudioSubscription()
   }
   ws.onmessage=({data})=>{
     if(socket!==ws)return
@@ -408,6 +526,7 @@ function connectLive(d,reattach=false){
     try{
       const msg=JSON.parse(data)
       if(msg.type==='status')applySessionState(msg)
+      else if(msg.type==='audio'||msg.type==='audio-status')handleAudioMessage(msg)
     }catch{}
   }
   ws.onclose=()=>{if(socket===ws&&!releasing)output(null,'Keyboard disconnected. Scan again.',true)}
@@ -442,6 +561,7 @@ function output(d,msg,alreadyStopped=false){
   }
   device=d
   if(d?.live)connectLive(d,Boolean(d.reattach))
+  else syncAudioSubscription()
   if(d?.layout&&['0','1','3','4','8','omen'].includes(d.layout))$('layout').value=d.layout
   $('layout').disabled=Boolean(d?.layout==='omen')
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
@@ -573,15 +693,17 @@ function tick(now){
   const hp=$('layout').value==='omen'
   const n=hp?4:+$('layout').value,lum=+$('brightness').value/100
   const ov=currentOverlay()
+  const au=currentAudio()
+  const auState=liveAudioState(now)
   const rawPalette=palette.map(rgb=>rgb.map(Math.round))
   const hpColors=checking?reference:hp?(id===-1
     ?omenPoints.map(([x,y])=>videoColor(x,y,.085).map(c=>Math.round(c*lum)))
-    :sampleCompositeOmen({effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},t,hits)):null
+    :sampleCompositeOmen({effect:id,palette:rawPalette,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},t,hits,auState)):null
   let keyRgb=null
   if(!hp&&id>=0){
     keyRgb=sampleCompositePoints(
-      {effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},
-      keys.map(k=>[k.x,k.y]),n,t,hits
+      {effect:id,palette:rawPalette,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},
+      keys.map(k=>[k.x,k.y]),n,t,hits,auState
     )
   }
   const cache=new Map()
@@ -615,7 +737,7 @@ function tick(now){
     }else{
       colors=id===-1
         ?device.points.map(([x,y])=>videoColor(count<=8?zone(x,count):x,count<=8?.5:y,count<=8?1/count:1/15).map(c=>Math.round(c*lum)))
-        :sampleCompositePoints({effect:id,palette:rawPalette,overlay:ov,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits)
+        :sampleCompositePoints({effect:id,palette:rawPalette,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits,auState)
     }
     if(device.live){syncLive(colors);busy=false}
     else api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)

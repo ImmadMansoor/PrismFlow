@@ -1,12 +1,14 @@
 import {Worker} from 'node:worker_threads'
 import {WebSocketServer} from 'ws'
 import {activity} from './activity.js'
+import {startAudioCapture} from './audio.js'
 import {frame} from './omen.js'
 import {OMEN_HANDOFF} from './drivers/registry.js'
 import {
   effects,
   omenPoints,
   normalizeOverlay,
+  normalizeAudio,
   sampleCompositeOmen,
   sampleCompositePoints
 } from './public/engine.js'
@@ -18,7 +20,7 @@ function validOrder(order){
 export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
   const useOmenLayout=layout==='omen'||(layout===undefined&&native)
   const count=Number.isInteger(zoneCount)?zoneCount:(points.length<=8?points.length:0)
-  let cfg,origin,manual,hits=[]
+  let cfg,origin,manual,hits=[],audioState=null
   const clock=now=>cfg.time+(cfg.playing?(now-origin)*cfg.speed/1000:0)
   function update(c,now){
     if(!Number.isInteger(c.effect)||!effects[c.effect]||
@@ -30,10 +32,14 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     const brightness=Number.isFinite(c.brightness)?Math.max(0,Math.min(1,c.brightness)):1
     const order=validOrder(c.order)?c.order:[0,1,2]
     const overlay=normalizeOverlay(c.overlay)
+    const audio=normalizeAudio(c.audio)
     if(!cfg||cfg.effect!==c.effect||c.reset)hits=[]
-    cfg={...c,brightness,order,overlay}
+    cfg={...c,brightness,order,overlay,audio}
     origin=now
     manual=null
+  }
+  function setAudioState(state){
+    audioState=state
   }
   function hit(slotOrPoint,now){
     if(!cfg||manual||!cfg.playing)return
@@ -62,10 +68,20 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     for(const h of hits)if(h.fresh){h.t=t;h.fresh=false}
     const maxAge=cfg.overlay?Math.max(2,2/cfg.overlay.decay):2
     hits=hits.filter(h=>t-h.t<maxAge)
+    const liveAudio=cfg.audio&&audioState?{
+      level:audioState.level,
+      bass:audioState.bass,
+      mid:audioState.mid,
+      high:audioState.high,
+      bands:audioState.bands,
+      beatCount:audioState.beatCount,
+      beatAge:audioState.beatAt>=0?(now-audioState.beatAt)/1000:99,
+      beatPulse:audioState.beatAt>=0?Math.max(0,Math.exp(-(now-audioState.beatAt)/240)):0
+    }:null
     if(useOmenLayout){
-      return sampleCompositeOmen(cfg,t,hits)
+      return sampleCompositeOmen(cfg,t,hits,liveAudio)
     }
-    return sampleCompositePoints(cfg,points,count,t,hits)
+    return sampleCompositePoints(cfg,points,count,t,hits,liveAudio)
   }
   function snapshot(now){
     if(!cfg)return null
@@ -75,7 +91,8 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
       time:clock(now),
       playing:cfg.playing,
       brightness:cfg.brightness,
-      overlay:cfg.overlay
+      overlay:cfg.overlay,
+      audio:cfg.audio
     }
   }
   function setManual(data){
@@ -84,7 +101,7 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     manual=data
     hits=[]
   }
-  return {update,hit,setPlaying,colors,snapshot,setManual}
+  return {update,hit,setPlaying,setAudioState,colors,snapshot,setManual}
 }
 
 function validRgb(c){
@@ -97,12 +114,84 @@ export function createSessionManager({
   bridge=null,
   spawnWorker=descriptor=>new Worker(new URL('./output-worker.js',import.meta.url),{workerData:descriptor}),
   startActivity=activity,
+  startAudio=startAudioCapture,
   releaseTimeoutMs=2500
 }){
   let state='idle'
   let session=null
   let lastRelease=null
   const clients=new Set()
+  const audioSubs=new Set()
+  let stopAudioHandle=null
+  let audioStatus='off'
+  const sharedAudio={
+    level:0,
+    bass:0,
+    mid:0,
+    high:0,
+    bands:[0,0,0,0,0,0,0,0],
+    beatCount:0,
+    beatAt:-1
+  }
+
+  function audioNeeded(){
+    return audioSubs.size>0||Boolean(session&&state==='streaming'&&session.audioEnabled)
+  }
+
+  function syncAudioCapture(){
+    if(audioNeeded()){
+      if(stopAudioHandle)return
+      audioStatus='starting'
+      emitAudioStatus()
+      stopAudioHandle=startAudio(sample=>{
+        const now=performance.now()
+        sharedAudio.level=sample.level
+        sharedAudio.bass=sample.bass
+        sharedAudio.mid=sample.mid
+        sharedAudio.high=sample.high
+        sharedAudio.bands=sample.bands
+        if(sample.beat){
+          sharedAudio.beatCount++
+          sharedAudio.beatAt=now
+        }
+        if(session&&state==='streaming'&&session.audioEnabled){
+          session.player.setAudioState(sharedAudio)
+          draw(session)
+        }
+        if(audioSubs.size>0){
+          const packet=JSON.stringify({
+            type:'audio',
+            level:sample.level,
+            bass:sample.bass,
+            mid:sample.mid,
+            high:sample.high,
+            beat:sample.beat,
+            beatCount:sharedAudio.beatCount,
+            bands:sample.bands
+          })
+          for(const ws of audioSubs)if(ws.readyState===1)ws.send(packet)
+        }
+      },()=>{
+        audioStatus='on'
+        emitAudioStatus()
+      },()=>{
+        stopAudioHandle=null
+        audioStatus='error'
+        emitAudioStatus()
+      })
+    }else if(stopAudioHandle){
+      const stopFn=stopAudioHandle
+      stopAudioHandle=null
+      audioStatus='off'
+      try{stopFn()}catch{}
+      emitAudioStatus()
+    }
+  }
+
+  function emitAudioStatus(){
+    const msg=JSON.stringify({type:'audio-status',status:audioStatus})
+    for(const ws of clients)if(ws.readyState===1)ws.send(msg)
+  }
 
   function resolveNative(id,meta={}){
     if(native?.owns?.(id)) return native.get(id)
@@ -160,6 +249,7 @@ export function createSessionManager({
       playing:session?session.player.snapshot(now)?.playing??true:false,
       persistInTray:session?session.persistInTray:false,
       activity:session?session.activityState:'off',
+      audio:audioStatus,
       frames:session?session.frames:0,
       effect:session?session.player.snapshot(now):null,
       lastRelease
@@ -289,6 +379,7 @@ export function createSessionManager({
         persistInTray:false,
         stopInput:null,
         activityState:'off',
+        audioEnabled:false,
         stopping:null
       }
       session=s
@@ -370,6 +461,7 @@ export function createSessionManager({
       persistInTray:false,
       stopInput:null,
       activityState:'off',
+      audioEnabled:false,
       stopping:null
     }
     session=s
@@ -388,6 +480,8 @@ export function createSessionManager({
     if(s.stopping)return s.stopping
     clearTimeout(s.timer)
     stopInput(s)
+    s.audioEnabled=false
+    syncAudioCapture()
     state='releasing'
     emitStatus({message:'Releasing '+s.name+'…'})
     const fallbackColor=validRgb(options.fallbackColor)?options.fallbackColor:undefined
@@ -500,6 +594,14 @@ export function createSessionManager({
           sendJson(client,{type:'status',...status()})
           return
         }
+        if(msg.type==='audio-sub'){
+          clearTimeout(auth)
+          if(msg.enabled)audioSubs.add(client)
+          else audioSubs.delete(client)
+          syncAudioCapture()
+          sendJson(client,{type:'audio-status',status:audioStatus})
+          return
+        }
         if(msg.type==='stop'){
           clearTimeout(auth)
           stop({fallbackColor:msg.fallbackColor,reason:'user_stop'})
@@ -519,7 +621,13 @@ export function createSessionManager({
         if(state!=='streaming')return
         const now=performance.now()
         switch(msg.type){
-          case 'effect': session.player.update(msg,now);break
+          case 'effect':
+            session.player.update(msg,now)
+            session.audioEnabled=Boolean(msg.audio?.enabled)
+            if(session.audioEnabled)session.player.setAudioState(sharedAudio)
+            else session.player.setAudioState(null)
+            syncAudioCapture()
+            break
           case 'manual': session.player.setManual(msg.colors);break
           case 'hit':
             session.player.hit(
@@ -542,8 +650,11 @@ export function createSessionManager({
       clearTimeout(auth)
       clearInterval(ping)
       clients.delete(client)
+      audioSubs.delete(client)
       if(clients.size===0&&session&&!session.persistInTray&&state==='streaming'){
         stop({reason:'ui_disconnect'})
+      }else{
+        syncAudioCapture()
       }
     }
     client.on('close',onDisconnect)

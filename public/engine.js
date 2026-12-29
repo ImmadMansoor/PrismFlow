@@ -27,6 +27,15 @@ export const typingRipple=20
 export const reactive=id=>id===1||(id>=6&&id<=13)||id===typingRipple
 export const overlayEffectIds=[typingRipple,6,7,8,12,9]
 export const blendModes=['screen','add','max','alpha']
+export const audioModes=['beat-pulse','spectrum','bass-wave','color-drop']
+
+const dropPalette=[
+  [255,28,78],   // crimson bass drop
+  [248,252,255], // crisp white flash
+  [46,244,255],  // icy cyan hit
+  [170,84,255],  // ultraviolet pulse
+  [64,255,176]   // neon mint accent
+]
 
 // A broad crest remains visible across multiple ~120 ms OMEN writes.
 // Attenuate the previous ring so a typing burst doesn't turn solid white.
@@ -200,12 +209,85 @@ export function normalizeOverlay(ov){
   return {enabled:true,effect,color,strength,decay,blend}
 }
 
-export function sampleCompositeOmen({effect,palette,overlay,brightness=1,order=[0,1,2]},t,hits){
+export function normalizeAudio(au){
+  if(!au||!au.enabled)return null
+  const mode=audioModes.includes(au.mode)?au.mode:'beat-pulse'
+  const color=Array.isArray(au.color)&&au.color.length===3&&
+    au.color.every(v=>Number.isFinite(v)&&v>=0&&v<=255)
+    ?au.color.map(Math.round):[255,36,88]
+  const sensitivity=Number.isFinite(au.sensitivity)?Math.max(0.25,Math.min(2.5,au.sensitivity)):1.15
+  const blend=blendModes.includes(au.blend)?au.blend:'screen'
+  return {enabled:true,mode,color,sensitivity,blend}
+}
+
+function sampleAudioPixel(au,audioState,x,y,perKey){
+  if(!au||!audioState)return null
+  const s=au.sensitivity
+  const level=clamp((audioState.level||0)*s)
+  const bass=clamp((audioState.bass||0)*s)
+  const pulse=clamp((audioState.beatPulse||0)*Math.min(1.35,0.65+s*0.5))
+  const bands=Array.isArray(audioState.bands)&&audioState.bands.length===8?audioState.bands:null
+
+  if(au.mode==='spectrum'){
+    const idx=Math.min(7,Math.max(0,Math.floor(clamp(x)*8)))
+    const val=clamp((bands?bands[idx]:level)*s)
+    if(perKey){
+      const height=1-clamp(y) // bottom row = 0, top row = 1
+      const bar=val<=height?0:clamp((val-height)*4.5+0.25)
+      const amt=clamp(bar*(0.75+pulse*0.25))
+      return {color:au.color,amount:amt}
+    }
+    return {color:au.color,amount:clamp(val*0.92+pulse*0.18)}
+  }
+
+  if(au.mode==='bass-wave'){
+    const age=audioState.beatAge
+    let wave=0
+    if(Number.isFinite(age)&&age>=0&&age<1.1){
+      const dist=Math.hypot(x-0.5,(y-0.5)*0.45)
+      const radius=age*0.95
+      wave=crest(dist,radius,0.16,1.4)*Math.exp(-age*2.1)
+    }
+    const amt=clamp(Math.max(wave*Math.min(1.2,s),level*0.07+bass*0.07))
+    return {color:au.color,amount:amt}
+  }
+
+  if(au.mode==='color-drop'){
+    const idx=Math.abs(audioState.beatCount|0)%dropPalette.length
+    const hue=dropPalette[idx]
+    const dist=Math.abs(x-0.5)
+    const amt=clamp(Math.max(pulse*(1-dist*0.28),bass*0.62+level*0.22))
+    return {color:hue,amount:amt}
+  }
+
+  // Default 'beat-pulse': snappy bass drop + crisp white-hot peak on strong beats.
+  const centerBias=1-Math.abs(x-0.5)*0.22
+  const amt=clamp(Math.max(pulse*centerBias,bass*0.58+level*0.18))
+  const hot=pulse>0.74?(pulse-0.74)/0.26:0
+  const color=hot>0.01
+    ?[
+      Math.round(au.color[0]+(255-au.color[0])*hot*0.55),
+      Math.round(au.color[1]+(255-au.color[1])*hot*0.55),
+      Math.round(au.color[2]+(255-au.color[2])*hot*0.55)
+    ]
+    :au.color
+  return {color,amount:amt}
+}
+
+// Left-to-right visual X for the 4 OMEN slots: [gaming-inset, left-surround, middle, right].
+const omenVisualX=[0.28,0.08,0.58,0.88]
+
+export function sampleCompositeOmen({effect,palette,overlay,audio,brightness=1,order=[0,1,2]},t,hits,audioState=null){
   const ov=normalizeOverlay(overlay)
+  const au=normalizeAudio(audio)
   const baseVals=omenSampler(effect,t,ov?[]:hits)
   const overVals=ov?omenSampler(ov.effect,t,hits,ov.decay):null
   return baseVals.map((v,slot)=>{
     let rgb=palette[Math.round(clamp(v)*255)]
+    if(au&&audioState){
+      const hit=sampleAudioPixel(au,audioState,omenVisualX[slot],0.5,false)
+      if(hit&&hit.amount>0.001)rgb=mixLinearRgb(rgb,hit.color,hit.amount,au.blend)
+    }
     if(ov){
       const floor=ov.effect===typingRipple?0.015:0.05
       const raw=Math.max(0,(overVals[slot]-floor)/(1-floor))
@@ -216,17 +298,23 @@ export function sampleCompositeOmen({effect,palette,overlay,brightness=1,order=[
   })
 }
 
-export function sampleCompositePoints({effect,palette,overlay,brightness=1,order=[0,1,2]},points,count,t,hits){
+export function sampleCompositePoints({effect,palette,overlay,audio,brightness=1,order=[0,1,2]},points,count,t,hits,audioState=null){
   const ov=normalizeOverlay(overlay)
+  const au=normalizeAudio(audio)
   const baseSeq=sequenceFrame(effect,t,count)
   const baseHits=ov?[]:(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits)
   const overHits=ov?(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits):null
   const floor=ov?(ov.effect===typingRipple?0.015:0.05):0
+  const perKey=!count
   return points.map(([px,py])=>{
     const sx=count?zone(px,count):px
     const sy=count?.5:py
     const bv=field(effect,sx,sy,t,baseHits,baseSeq)
     let rgb=palette[Math.round(clamp(bv)*255)]
+    if(au&&audioState){
+      const hit=sampleAudioPixel(au,audioState,sx,sy,perKey)
+      if(hit&&hit.amount>0.001)rgb=mixLinearRgb(rgb,hit.color,hit.amount,au.blend)
+    }
     if(ov){
       const oval=field(ov.effect,sx,sy,t,overHits,null,ov.decay)
       const amt=clamp(Math.max(0,(oval-floor)/(1-floor))*ov.strength)

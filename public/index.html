@@ -20,7 +20,7 @@
 <div class="actions"><label class="layout"><i data-lucide="keyboard"></i><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="omen">OMEN 4 zones</option><option value="4" selected>4 zones</option><option value="3">3 zones</option><option value="1">Single zone</option></select></label><button id="expand" aria-label="Expand preview" title="Expand preview"><i data-lucide="maximize"></i></button></div></div>
 <div class="desk"><div id="keyboard"></div></div>
 <div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint"></span><button id="burst"><i data-lucide="zap"></i>Trigger</button></div></section>
-<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><div class="actions"><button id="violetIce" type="button" title="Dim violet base with ice-blue typing ripple"><i data-lucide="sparkles"></i>Violet + Ice</button><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div></div>
+<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><div class="actions"><button id="musicDrop" type="button" title="Deep cyan base with crimson bass-drop audio sync"><i data-lucide="music"></i>Music Drop</button><button id="violetIce" type="button" title="Dim violet base with ice-blue typing ripple"><i data-lucide="sparkles"></i>Violet + Ice</button><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div></div>
 <div class="controls"><div id="colors"><div class="caption">Colors</div><div class="swatches"><label><input aria-label="Primary color" type="color" id="first"><span id="hexA"></span></label><button id="swap" aria-label="Swap colors" title="Swap colors"><i data-lucide="arrow-left-right"></i></button><label><input aria-label="Secondary color" type="color" id="second"><span id="hexB"></span></label></div></div>
 <div><label for="speed"><i data-lucide="gauge"></i>Speed <output id="rate"></output></label><input type="range" id="speed" min="25" max="200" step="5" value="100"></div>
 <div><label for="brightness"><i data-lucide="sun"></i>Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
@@ -34,6 +34,18 @@
 <label>Effect <select id="overlayEffect"><option value="20">Typing ripple</option><option value="6">Outward ripple</option><option value="7">Inward ripple</option><option value="8">Echo rings</option><option value="12">Afterglow</option><option value="9">Slash</option></select></label>
 <label>Blend <select id="overlayBlend"><option value="screen">Screen (bounded)</option><option value="add">Soft add</option><option value="max">Max</option><option value="alpha">Alpha</option></select></label>
 <div class="overlay-slider"><label for="overlayDecay">Decay <output id="overlayDecayVal">1.00×</output></label><input type="range" id="overlayDecay" min="50" max="200" step="5" value="100"></div>
+</div></details>
+</div>
+<div class="overlay-bar audio-bar" id="audioBar">
+<label class="overlay-toggle"><input type="checkbox" id="audioOn" autocomplete="off"> <span>Audio sync</span></label>
+<span class="audio-meter" id="audioMeter" title="Live system playback level (WASAPI loopback, no mic)"><span id="audioMeterFill"></span></span>
+<label class="overlay-swatch"><input aria-label="Audio layer color" type="color" id="audioColor" value="#ff2458"><span id="hexAu">#FF2458</span></label>
+<div class="overlay-slider"><label for="audioSens">Sensitivity <output id="audioSensVal">1.20×</output></label><input type="range" id="audioSens" min="25" max="250" step="5" value="120"></div>
+<details class="mixer" id="audioMixer"><summary>Audio</summary>
+<div class="mixer-grid">
+<label>Mode <select id="audioMode"><option value="beat-pulse">Bass drop</option><option value="color-drop">Drop strobe</option><option value="spectrum">Spectrum bars</option><option value="bass-wave">Beat ripple</option></select></label>
+<label>Blend <select id="audioBlend"><option value="screen">Screen (bounded)</option><option value="add">Soft add</option><option value="max">Max</option><option value="alpha">Alpha</option></select></label>
+<span class="audio-note" id="audioStatus">WASAPI loopback · System output only (no mic)</span>
 </div></details>
 </div></section>
 <div id="background" hidden><label><input id="typing" type="checkbox" autocomplete="off"> React to typing in other apps</label>

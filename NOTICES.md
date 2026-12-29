@@ -459,8 +459,8 @@ PrismFlow is licensed under **AGPL-3.0-only**. The native brand drivers under `d
 - License: MIT License (Copyright (c) AmirMDEV and razer-lighting-switch contributors).
 
 ### aaronparayil/RaptorSense (GPL-3.0) & Order52/truesense (MIT)
-- Source: https://github.com/aaronparayil/RaptorSense (`src/RaptorSense.Core/Hardware/EneKeyboard.cs`, `Ph16Keyboard.cs`, `Layout/KeyMap.cs`) and https://github.com/Order52/truesense
-- Used in: `drivers/acer.js` (Acer ENE KB5130 `0x0CF2:0x5130` 4-zone HID probe & `0xA4` reports; Acer Predator Helios 16/18 Chicony `0x04F2:0x0117/011A/0119` per-key checksummed packets and 22×6 cell map).
+- Source: https://github.com/aaronparayil/RaptorSense (`src/RaptorSense.Core/Hardware/EneKeyboard.cs`, `Ph16Keyboard.cs`, `Layout/KeyMap.cs`, `Audio/BeatDetector.cs`) and https://github.com/Order52/truesense
+- Used in: `drivers/acer.js` (Acer ENE KB5130 `0x0CF2:0x5130` 4-zone HID probe & `0xA4` reports; Acer Predator Helios 16/18 Chicony `0x04F2:0x0117/011A/0119` per-key checksummed packets and 22×6 cell map) and `tools/AudioBeat.cs` (hysteresis onset `BeatDetector` algorithm).
 - License: GNU General Public License v3.0 (RaptorSense) and MIT License (truesense).
 
 ### USB-IF HID Lighting and Illumination (LampArray)

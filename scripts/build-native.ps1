@@ -14,6 +14,14 @@ Write-Host 'Building bin\KeyboardActivity.exe...'
 & $csc /nologo /optimize+ /target:exe /r:System.Windows.Forms.dll "/out:$activityOut" "$activitySrc"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$audioOut = Join-Path $binDir 'AudioBeat.exe'
+$audioSrc = Join-Path $root 'tools\AudioBeat.cs'
+if (Test-Path $audioSrc) {
+    Write-Host 'Building bin\AudioBeat.exe...'
+    & $csc /nologo /optimize+ /target:exe "/out:$audioOut" "$audioSrc"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 $appSource = Join-Path $root 'app\PrismFlowApp.cs'
 if (Test-Path $appSource) {
     $appOut = Join-Path $root 'PrismFlow.exe'

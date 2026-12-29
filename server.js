@@ -78,7 +78,7 @@ const server=createServer(async(req,res)=>{
   if(req.method==='GET'&&path==='/health'){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
       ok:true,
-      version:'0.11.0',
+      version:'0.12.0',
       pid:process.pid,
       appMode,
       drivers:[
