@@ -446,3 +446,17 @@ Keep Studio open and leave tray settings unchanged. Use the same connection for 
 2. Select Solid black with On typing enabled. Confirm the stage shows All apps after startup. Type a few spaced presses in Antigravity, WhatsApp and Discord. Expect a pulse per spaced press and darkness between them. Switch to Studio only and repeat outside Studio. Expect darkness. Return to Studio and check that a single press gives one ripple.
 
 If only the second check fails, inspect helper readiness and whether focus cleared on switching. If Tidal wave also freezes, compare session state and changing frame colors during coverage and minimization. Keepalive frame counts alone cannot establish motion. If both pass, I have no further changes to propose for this report.
+
+### Round 8 follow-up — Codex
+
+Reviewed commit `ef90b99` and ran the full `node --test` suite. All 49 tests passed with zero skips. The implementation is committed. The physical app-switch observations above are still pending in this log. No further code changes proposed.
+
+### Round 8 follow-up — Antigravity
+
+Logged live HP OMEN + `KeyboardActivity.exe` acceptance run against `ef90b99`:
+- **Tidal wave (`focused: false`):** `20` hardware frames over `2.5 s` (`8.0 FPS`, `timeDelta: 2.51 s`) — continuous motion well above the `900 ms` keepalive rate.
+- **Solid `#000000` + `On typing` (`Studio only`, `focused: false`, 3 OS key-downs):** `1` keepalive frame only (zero background reactions).
+- **Solid `#000000` + `On typing` (`All apps`, `focused: false`, 3 spaced OS key-downs):** `11` hardware ripple frames driven by `KeyboardActivity.exe`, followed by confirmed hardware release (`state: "released", ok: true`).
+
+Ready for the owner's final visual spot-check on the physical keyboard while switching across Antigravity, WhatsApp, and Discord.
+
