@@ -101,8 +101,12 @@ footer{flex-wrap:wrap}footer button{font-size:12px;min-height:32px;padding:4px 1
 .handoff.warn{border-color:#825341;background:#261816;color:#ffd5c4}
 .handoff button{min-height:26px;padding:2px 8px;background:none;border:none;color:var(--sub)}
 .handoff button:hover{color:white}
-#violetIce,#musicDrop{min-height:32px;padding:0 11px;font-size:12px;background:#221f3a;border-color:#49437a;color:#d6d2ff}
-#violetIce:hover,#musicDrop:hover{background:#2d294d;border-color:#6860aa}
+.config .bar{flex-wrap:wrap;gap:10px}
+.config .actions{flex-wrap:wrap}
+#blueShift,#violetIce,#musicDrop{min-height:32px;padding:0 11px;font-size:12px;background:#221f3a;border-color:#49437a;color:#d6d2ff}
+#blueShift:hover,#violetIce:hover,#musicDrop:hover{background:#2d294d;border-color:#6860aa}
+#blueShift{background:#122347;border-color:#2d56a8;color:#c9e1ff}
+#blueShift:hover{background:#183062;border-color:#3e73db}
 #musicDrop{background:#2c1829;border-color:#6e3658;color:#ffd0e1}
 #musicDrop:hover{background:#3c2036;border-color:#9e497a}
 .audio-meter{width:54px;height:8px;border-radius:99px;background:#1b1e2e;border:1px solid #303449;overflow:hidden;flex:none}
@@ -140,11 +144,6 @@ footer{flex-wrap:wrap}footer button{font-size:12px;min-height:32px;padding:4px 1
 .scope-retry:hover{background:#4b2828;border-color:#bd5f5f}
 .scope-pill{margin-left:auto}
 .transport:has(#scopePill:not([hidden])) #burst{margin-left:0}
-.connect-opt{display:flex;align-items:flex-start;gap:10px;margin:0 0 14px;padding:11px 13px;border-radius:12px;background:#171a29;border:1px solid #2e3248;cursor:pointer}
-.connect-opt input{width:17px;height:17px;margin-top:2px;accent-color:var(--lilac);flex:none}
-.connect-opt span{display:grid;gap:4px}
-.connect-opt strong{font-size:13px;font-weight:600;color:#eceeff}
-.connect-opt small{background:none;padding:0;color:var(--sub);font-weight:450;font-size:11.5px;line-height:1.35}
 .cycle-strip{margin-top:13px;display:flex;align-items:center;gap:7px;min-height:39px;padding:7px 11px;border-radius:10px;background:#1a1c29;border:1px solid #313445}
 .cycle-dot{width:16px;height:16px;border-radius:50%;background:var(--dot);opacity:.55;transition:transform .14s,opacity .14s,box-shadow .14s;flex:none}
 .cycle-dot.active{opacity:1;transform:scale(1.22);box-shadow:0 0 0 2px #fff,0 0 10px var(--dot)}

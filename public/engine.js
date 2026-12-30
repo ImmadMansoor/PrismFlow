@@ -33,7 +33,7 @@ export const splitDuo=22
 export const splitFlip=23
 export const colorRipple=24
 export const reactive=id=>id===1||(id>=6&&id<=13)||id===typingRipple||id===tapShift||id===splitFlip||id===colorRipple
-export const overlayEffectIds=[typingRipple,colorRipple,6,7,8,12,9]
+export const overlayEffectIds=[typingRipple,tapShift,colorRipple,6,7,8,12,9]
 export const blendModes=['screen','add','max','alpha']
 export const audioModes=['beat-pulse','spectrum','bass-wave','color-drop']
 
@@ -391,6 +391,19 @@ function sampleColorRippleRgb(t,hits,travelFn,decay=1){
   return {rgb,amount:peakAmt}
 }
 
+function sampleTapShiftOverlay(t,hits,decay=1){
+  const last=hits[hits.length-1]
+  if(!last)return null
+  const age=(t-last.t)*decay
+  if(age<0||age>=1.35)return null
+  const seq=Number.isInteger(last.seq)&&last.seq>0?last.seq:hits.length
+  const color=tapPalette[((seq-1)%tapPalette.length+tapPalette.length)%tapPalette.length]
+  // Hold full peak for >=0.26 scaled sec (>=130ms even at 2.0x decay, >1 OMEN frame), then fade cleanly to 0.
+  const hold=0.26
+  const amount=age<=hold?1:Math.pow(clamp(1-(age-hold)/(1.35-hold)),1.6)
+  return amount>0.004?{color,amount}:null
+}
+
 export function sampleCompositeOmen({effect,palette,colors=null,hitCount,overlay,audio,brightness=1,order=[0,1,2]},t,hits,audioState=null){
   const ov=normalizeOverlay(overlay)
   const au=normalizeAudio(audio)
@@ -400,7 +413,8 @@ export function sampleCompositeOmen({effect,palette,colors=null,hitCount,overlay
   const baseVals=(effect===tapShift||effect===splitDuo||effect===splitFlip||effect===colorRipple)
     ?null
     :omenSampler(effect,t,baseHits)
-  const overVals=ov&&ov.effect!==colorRipple?omenSampler(ov.effect,t,hits,ov.decay):null
+  const overVals=ov&&ov.effect!==colorRipple&&ov.effect!==tapShift?omenSampler(ov.effect,t,hits,ov.decay):null
+  const shiftOv=ov&&ov.effect===tapShift?sampleTapShiftOverlay(t,hits,ov.decay):null
   return omenPoints.map((_,slot)=>{
     let rgb
     if(effect===splitDuo){
@@ -422,7 +436,9 @@ export function sampleCompositeOmen({effect,palette,colors=null,hitCount,overlay
       if(hit&&hit.amount>0.001)rgb=mixLinearRgb(rgb,hit.color,hit.amount,au.blend)
     }
     if(ov){
-      if(ov.effect===colorRipple){
+      if(ov.effect===tapShift){
+        if(shiftOv)rgb=mixLinearRgb(rgb,shiftOv.color,clamp(shiftOv.amount*ov.strength),ov.blend)
+      }else if(ov.effect===colorRipple){
         const cr=sampleColorRippleRgb(t,hits,h=>Math.abs(slot-(h.slot??omenZone('',h.x)))*0.255,ov.decay)
         if(cr.amount>0.005)rgb=mixLinearRgb(rgb,cr.rgb,clamp(cr.amount*ov.strength),ov.blend)
       }else{
@@ -446,6 +462,7 @@ export function sampleCompositePoints({effect,palette,colors=null,hitCount,overl
   const [colA,colB]=resolvePair(colors,palette)
   const floor=ov?(ov.effect===typingRipple?0.015:0.05):0
   const perKey=!count
+  const shiftOv=ov&&ov.effect===tapShift?sampleTapShiftOverlay(t,overHits,ov.decay):null
   return points.map(([px,py])=>{
     const sx=count?zone(px,count):px
     const sy=count?.5:py
@@ -470,7 +487,9 @@ export function sampleCompositePoints({effect,palette,colors=null,hitCount,overl
       if(hit&&hit.amount>0.001)rgb=mixLinearRgb(rgb,hit.color,hit.amount,au.blend)
     }
     if(ov){
-      if(ov.effect===colorRipple){
+      if(ov.effect===tapShift){
+        if(shiftOv)rgb=mixLinearRgb(rgb,shiftOv.color,clamp(shiftOv.amount*ov.strength),ov.blend)
+      }else if(ov.effect===colorRipple){
         const cr=sampleColorRippleRgb(t,overHits,h=>Math.hypot(sx-h.x,(sy-h.y)*0.39)*1.12,ov.decay)
         if(cr.amount>0.005)rgb=mixLinearRgb(rgb,cr.rgb,clamp(cr.amount*ov.strength),ov.blend)
       }else{

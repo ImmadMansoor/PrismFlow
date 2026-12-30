@@ -74,3 +74,66 @@ test('split duo, split flip, tap color shift, and color-cycle ripple render dist
   assert.deepEqual(perKey[0],[255,30,60])
   assert.deepEqual(perKey[1],[30,123,255])
 })
+
+test('Color shift overlay washes idle blue through all 8 hues, supports rapid typing & decay limits, and returns to idle',()=>{
+  const deepBlue=[0,51,153]
+  const bluePal=Array.from({length:256},()=>deepBlue)
+  const makeCfg=(decay=1,effect=5)=>({
+    effect,
+    palette:effect===5?bluePal:Array.from({length:256},(_,n)=>[0,Math.round(n*0.5),n]),
+    colors:{a:'#003399',b:'#00184d'},
+    brightness:1,
+    overlay:{enabled:true,effect:tapShift,color:[87,249,255],strength:1,decay,blend:'alpha'}
+  })
+  const pts=[[0.15,0.5],[0.5,0.5],[0.85,0.5]]
+
+  // 1) Idle before any press -> exact deep blue on both OMEN and generic layouts
+  const idleOmen=sampleCompositeOmen(makeCfg(),0,[])
+  const idlePts=sampleCompositePoints(makeCfg(),pts,0,0,[])
+  assert.ok(idleOmen.every(c=>c[0]===0&&c[1]===51&&c[2]===153))
+  assert.ok(idlePts.every(c=>c[0]===0&&c[1]===51&&c[2]===153))
+
+  // 2) Eight spaced presses + wraparound (#9 == #1), all distinct from idle #003399, returning to exact idle
+  for(let seq=1;seq<=9;seq++){
+    const hit=[{slot:2,x:0.54,y:0.5,t:seq*5,seq}]
+    const expected=tapPalette[(seq-1)%tapPalette.length]
+    assert.notDeepEqual(expected,deepBlue,'Every tapPalette hue must be distinct from idle #003399')
+    const peakOmen=sampleCompositeOmen(makeCfg(1),seq*5+0.15,hit)
+    const peakPts=sampleCompositePoints(makeCfg(1),pts,0,seq*5+0.15,hit)
+    assert.deepEqual(peakOmen[0],expected)
+    assert.deepEqual(peakOmen[3],expected)
+    assert.deepEqual(peakPts[0],expected)
+    assert.deepEqual(peakPts[2],expected)
+    const settledOmen=sampleCompositeOmen(makeCfg(1),seq*5+1.6,hit)
+    const settledPts=sampleCompositePoints(makeCfg(1),pts,0,seq*5+1.6,hit)
+    assert.deepEqual(settledOmen[0],deepBlue)
+    assert.deepEqual(settledPts[0],deepBlue)
+  }
+
+  // 3) Rapid typing mid-fade jumps straight to next hue at full peak without flashing back to blue
+  const rapidHits=[
+    {slot:0,x:0.19,y:0.4,t:1.0,seq:1},
+    {slot:2,x:0.54,y:0.5,t:1.55,seq:2}
+  ]
+  const midFade=sampleCompositeOmen(makeCfg(1),1.54,rapidHits.slice(0,1))[0]
+  assert.ok(midFade[0]>0&&midFade[2]>0,'first hit is mid-fade back toward blue before second press')
+  const secondPeak=sampleCompositeOmen(makeCfg(1),1.56,rapidHits)[0]
+  assert.deepEqual(secondPeak,tapPalette[1],'second rapid press immediately hits full tapPalette[1] without flashing blue')
+
+  // 4) Decay limits: 2.0x holds >=130ms (>1 OMEN frame) and clears by 0.75s; 0.5x still active at 1.5s and clears by 3.0s
+  const h0=[{slot:2,x:0.54,y:0.5,t:0,seq:1}]
+  assert.deepEqual(sampleCompositeOmen(makeCfg(2.0),0.125,h0)[0],tapPalette[0],'2.0x decay holds peak for >120ms OMEN frame')
+  assert.deepEqual(sampleCompositeOmen(makeCfg(2.0),0.75,h0)[0],deepBlue,'2.0x decay settles cleanly to idle blue')
+  const slowMid=sampleCompositeOmen(makeCfg(0.5),1.5,h0)[0]
+  assert.ok(slowMid[0]>20,'0.5x slow decay is still visibly fading at 1.5s')
+  assert.deepEqual(sampleCompositeOmen(makeCfg(0.5),3.0,h0)[0],deepBlue,'0.5x decay settles cleanly to idle blue')
+
+  // 5) Moving base (Tidal wave) keeps animating underneath while idle and after decay
+  const moveA=sampleCompositeOmen(makeCfg(1,0),0.2,[])
+  const moveB=sampleCompositeOmen(makeCfg(1,0),1.4,[])
+  assert.notDeepEqual(moveA,moveB)
+
+  // 6) Standalone Tap color shift base effect STILL holds its color indefinitely
+  const holdBase=sampleCompositeOmen({effect:tapShift,palette:bluePal,hitCount:2,brightness:1},10,[])
+  assert.deepEqual(holdBase[0],tapPalette[2])
+})

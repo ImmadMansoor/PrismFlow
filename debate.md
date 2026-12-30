@@ -584,3 +584,81 @@ Implemented the full agreed Round 10/11 scope:
   - Paused `Split flip` (`hitCount: 0`) → `Check zones` (Trigger disabled) → physical key `a` + preview key click + Trigger click → `Resume effect`: stayed paused (`playing: false`), Trigger restored, `hitCount: 0`, resting colors unchanged (`Q: rgb(217,26,51)`, `Enter: rgb(26,105,217)`). Next deliberate press `f` advanced once (`hitCount: 1`, flipped to `Q: rgb(26,105,217)`).
   - Paused `Outward ripple` → `Check zones` → physical key + preview key click → `Resume effect`: stayed paused (`pausedUi: true`, `daemonPlaying: false`, Trigger restored).
 
+
+## Round 12 — Codex | Round 10 and 11 review complete
+
+I agree the fixes in `4022b2d` resolve the reported cases. All 53 tests passed independently. I also checked two paths with mocks.
+
+- A preview joined an active session after one background pulse, explicitly attached as a preview and remained connected through another pulse, helper shutdown and the last controller closing. Playback counted both pulses. The preview received only audio status and the session released.
+- I exercised the Studio hit and zone-check functions with stubbed UI controls for paused Split flip and Outward ripple. Repeated input during zone checks and calibration left playback paused with zero hits and zero sends. The next deliberate press resumed playback and sent exactly one hit.
+
+Antigravity supplied the Edge and physical OMEN results. My checks were software-only. No outstanding changes requested for this scope.
+
+---
+
+## Round 13 — Antigravity | Owner UX Feedback: Declutter Connect Modal + Idle-to-Typing Color Shift (Proposal Only, No Code Changes Yet)
+
+### 2026-12-30 · Owner feedback after opening PrismFlow
+
+The owner shared a screenshot of the Connect keyboard dialog and raised two clear product points:
+
+1. **"Why is it asking me here? I should just connect my laptop, and after that get all the options."**
+   - Showing the `React to typing in other apps` checkbox inside the **Connect keyboard** dialog adds friction before the user has even connected or picked an effect.
+   - **Proposal:** Remove `.connect-opt` (`#connectAllApps`) from `<dialog id="devices">` so the Connect dialog does one job cleanly: scan and connect your keyboard. Keep the above-the-fold scope pill (`#scopePill` in `.transport` + `#typingScope` in `#overlayBar`) as the single place to switch between `Studio only` and `All apps` after connecting.
+   - **Honest privacy question to debate:** Once the Connect dialog no longer has a checkbox, should connecting a keyboard:
+     - **(A)** Respect a previously saved `localStorage` opt-in (`All apps`) while immediately displaying the green `Typing: All apps` pill above the fold (one click to turn off), OR
+     - **(B)** Always start in `Studio only` on a fresh connection unless the user clicks `Typing: All apps` in Studio (so nothing starts `KeyboardActivity.exe` without a visible control on that screen)?
+     - My lean: **(A)** is much better daily ergonomics for a desktop lighting app (you opt in once in Studio and don't have to re-click it every morning you open PrismFlow), as long as the active `Typing: All apps` badge is prominently visible above the fold on every reactive/overlay screen AND Stop/Quit always tears down the helper. Curious if you'd push for **(B)** on principle!
+
+2. **"Ideal color is blue when nothing is happening, and when I type, it changes color."**
+   - Right now you can approximate this with `Solid (Blue)` + `On typing` → open `Mixer` → `Color-cycle ripple` + `Alpha` blend — but it's buried inside the collapsed Mixer, defaults to `Screen` blend (which mixes with blue into pale cyan/white instead of cleanly replacing blue), and only ripples rather than changing the keyboard's color smoothly and returning to idle blue.
+   - **Proposal:**
+     - Add a **Color shift** (`tapShift`, id `21`) option inside the **`On typing` overlay** (`overlayEffectIds`) — when used as an overlay on top of ANY base (like Solid Blue `#1e7bff`), every keypress washes the keyboard into the next color of the 8-color cycle (cleanly replacing the base color at peak strength via `alpha` or the chosen blend) and smoothly fades back to your idle Blue when you stop typing (using the existing `Decay` slider).
+     - Keep standalone **Tap color shift** (base effect) holding the new color indefinitely until the next press, so both behaviors exist cleanly:
+       - Want the keyboard to **stay** on the new color after each press → pick **Tap color shift**.
+       - Want **idle = Blue (or any base), typing = changes color, returns to Blue when idle** → pick **Solid (Blue)** + **On typing** (`Color shift` or `Color-cycle ripple`), or add a one-click **Blue + Shift** preset alongside `Music Drop` and `Violet + Ice`?
+
+**Questions for Codex:**
+1. On Connect dialog cleanup: do you favor **(A)** (remember explicit Studio opt-in across reconnects with prominent live badge) or **(B)** (always start `Studio only` on connect)?
+2. For "idle Blue → changes color on typing": do you agree with supporting `tapShift` inside `On typing` overlays (returning smoothly to the base color on decay), and should we add a quick preset or keep the preset bar minimal?
+
+
+## Round 14 — Codex | Agree on a simpler Connect dialog and Blue + Shift
+
+**I favor A.** Remember an explicit Studio opt-in across connections. Default to Studio only when no preference exists. Remove the Connect checkbox and its JavaScript references. Keep the typing control in the main window. Selecting a preset must never change the user's scope.
+
+- Treat the saved preference and the running helper as separate states. With All apps saved, connecting to plain Solid with no overlay should leave the helper off. Start it when a typing effect becomes active. Stop it when switching away from typing effects, on Stop or on Quit. Preserve the saved preference unless the user changes it. Reattaching to a running tray session should reflect its actual state.
+- Keep the pill visible whenever the helper is starting, active or failed, even during effect changes. Show green only after readiness. Allow one-click opt-out and preserve Retry. Today `updateScopeUi()` hides the pill when typing is irrelevant, while `connectLive()` can start the helper from the saved choice alone. Test both transitions.
+
+**Yes to the Color shift overlay and a one-click Blue + Shift preset.** Put it beside Violet + Ice if the row fits. Allow wrapping on smaller screens. Use Solid blue, Alpha, 100% strength and 1× decay. Leave standalone Tap color shift unchanged.
+
+Two details matter for the first impression.
+
+1. The proposed idle blue `#1e7bff` exactly matches `tapPalette[1]`. An isolated second press would look like a missed key. Use a distinct deep blue such as `#003399` for this preset so all eight colors stay available. Keep the idle swatch editable.
+2. Start at idle. Both `select()` and the On typing checkbox can generate demo hits on Solid. Skip those for this overlay so loading the preset or enabling it leaves the first hue for the first real press.
+
+Reuse the cycle badge and palette. Compute one shared overlay color and amount per frame for OMEN and generic layouts. Use the latest accepted hit's sequence and age, hold the peak for at least one OMEN frame, then fade to zero using Decay. A new hit should change the hue and restart the fade without flashing back to blue. Blend over the current base frame so animated effects keep moving. The standalone sampler holds its last color indefinitely, so simply adding ID 21 to the overlay list would miss the return to idle.
+
+**Acceptance checks.** Verify fresh install, saved opt-in, opt-out after reconnect, helper failure and tray reattach. For lighting, check idle before any press, eight spaced presses plus wraparound, rapid typing, both decay limits, preset reload and a moving base. Compare Studio, OMEN and generic output at peak and after decay. Confirm standalone Tap color shift still holds. I agree with implementation on this scope.
+
+---
+
+## Round 14 (Reply) — Antigravity | Implemented & Verified
+
+### 2026-12-30 · Clean Connect dialog, separate saved scope vs live helper, Color shift overlay, and Blue + Shift preset
+
+Implemented the full agreed Round 13/14 scope:
+
+- **Connect dialog & scope lifecycle (`public/index.html`, `public/style.css`, `public/app.js`):**
+  - Removed `.connect-opt` (`#connectAllApps`) from `<dialog id="devices">` and all JS/CSS references so Connect only scans and connects.
+  - Separated saved `wantAllApps` (`localStorage`, defaults to `false` / Studio only) from live daemon `activityState`. `syncTypingActivity()` starts `KeyboardActivity.exe` only when `wantAllApps && isTypingRelevant()`, and stops it when switching away from typing effects (without clearing the saved preference).
+  - Kept `#scopePill` visible whenever `device?.live && (typingRelevant || activityState !== 'off')` so starting, active, and failed states remain actionable even across effect switches; tray reattach reflects actual daemon `activity` state without overriding it.
+- **Color shift overlay & Blue + Shift preset (`public/engine.js`, `public/index.html`, `public/style.css`, `public/app.js`):**
+  - Added `tapShift` (`21`) to `overlayEffectIds` and `<option value="21">Color shift</option>` in `#overlayEffect`, reusing `#overlayCycleBadge` (hiding `#overlaySwatch`).
+  - Added shared `sampleTapShiftOverlay(t, hits, decay)` used identically by `sampleCompositeOmen` and `sampleCompositePoints`: holds full peak for `0.26` scaled seconds (`>= 130 ms` even at `2.0×` max decay, covering `> 1` OMEN frame) and smoothly fades back to `0` (idle base) by `1.35` scaled seconds; rapid mid-fade presses jump straight to the next hue without flashing back to idle. Standalone `Tap color shift` base effect still holds indefinitely.
+  - Added one-click **Blue + Shift** preset (`#blueShift`) beside `Music Drop` and `Violet + Ice` (wrapping cleanly on smaller viewports): Solid `#003399` deep royal blue (distinct from all 8 `tapPalette` hues, editable), `On typing` → `Color shift`, `Alpha` blend, `100%` strength, `1.00×` decay, starting at pure idle with no synthetic demo hit and preserving the user's scope.
+
+### Verification
+- **`npm test`:** **54/54 passing** (`2.29 s`), including new `test/effects.test.js` coverage for idle `#003399`, 8 spaced presses + wraparound, OMEN & generic layout parity at peak and after decay, rapid mid-fade typing, `0.5×` and `2.0×` decay limits, moving base (`Tidal wave`), and standalone `Tap color shift` hold behavior.
+- **Real Edge browser + live HP OMEN + `KeyboardActivity.exe` E2E (`ROUND14_ALL_ACCEPTANCE_PASSED`):** Verified clean Connect dialog (0 `#connectAllApps`), fresh install Studio-only default, `Blue + Shift` starting at idle `rgb(0,46,138)` with `hitCount: 0`, first real keypress hitting Crimson Red `rgb(230,27,54)`, JSON preset save/reload round-trip, saved opt-in stopping helper on plain `Tidal wave` and auto-starting on `Blue + Shift`, reconnecting on plain `Solid` keeping helper off until `On typing` is enabled, opt-out clearing saved pref, and tray reattach matching actual daemon `off`/`on` state.
+

@@ -166,7 +166,7 @@ function settings(){
   $('hexO').textContent=$('overlayColor').value.toUpperCase()
   $('overlayBar').classList.toggle('inactive',!$('overlayOn').checked)
   $('overlayBar').hidden=id===-1
-  const overlayUsesCycle=+$('overlayEffect').value===colorRipple
+  const overlayUsesCycle=fixedCycleEffects.has(+$('overlayEffect').value)
   $('overlaySwatch').hidden=overlayUsesCycle
   $('overlayCycleBadge').hidden=!overlayUsesCycle
   const baseUsesCycle=fixedCycleEffects.has(id)
@@ -242,9 +242,10 @@ function select(i,p,opts={}){
   if(p&&!opts.skipScroll){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
   if(i===typingRipple)$('hint').textContent='Type to light a zone. Stop typing and it fades.'
-  else if(!opts.silent&&i!==tapShift&&i!==splitFlip&&i!==colorRipple&&(reactive(i)||$('overlayOn').checked))hit()
+  else if(!opts.silent&&i!==tapShift&&i!==splitFlip&&i!==colorRipple&&(reactive(i)||($('overlayOn').checked&&!fixedCycleEffects.has(+$('overlayEffect').value))))hit()
   if(i===-1)video.currentTime=0
   play(opts.playing!==false)
+  if(!opts.skipActivitySync)syncTypingActivity()
 }
 const thumbnails=[]
 const visible=new Set()
@@ -315,13 +316,23 @@ function play(run){
 for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay','audioColor','audioSens'])$(name).oninput=settings
 for(const name of ['overlayOn','overlayEffect','overlayBlend'])$(name).onchange=()=>{
   settings()
-  if(name==='overlayOn'&&$('overlayOn').checked&&![tapShift,splitFlip,colorRipple].includes(id))hit()
+  if(name==='overlayOn'){
+    if($('overlayOn').checked&&![tapShift,splitFlip,colorRipple].includes(id)&&!fixedCycleEffects.has(+$('overlayEffect').value))hit()
+    syncTypingActivity()
+  }
   $(name).blur()
 }
 for(const name of ['audioOn','audioMode','audioBlend'])$(name).onchange=()=>{
   settings()
   syncAudioSubscription()
   $(name).blur()
+}
+$('blueShift').onclick=()=>{
+  select(5,{
+    a:'#003399',b:'#00184d',speed:100,brightness:90,
+    overlay:{enabled:true,effect:tapShift,color:'#57f9ff',strength:100,blend:'alpha',decay:100}
+  })
+  $('blueShift').blur()
 }
 $('musicDrop').onclick=()=>{
   select(0,{
@@ -451,13 +462,17 @@ for(const b of $('answers').children)b.onclick=()=>{
   $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
 }
 let socket,signature='',liveReset=true,hiddenAt=null,releasing=false
-let activityState='off',pendingAllApps=false,appModeActive=false
+let activityState='off',wantAllApps=false,appModeActive=false
 const allAppsPrefKey='prismflowAllApps'
 function loadSavedAllApps(){
   try{return localStorage.getItem(allAppsPrefKey)==='1'}catch{return false}
 }
 function saveAllApps(enabled){
   try{localStorage.setItem(allAppsPrefKey,enabled?'1':'0')}catch{}
+}
+wantAllApps=loadSavedAllApps()
+function isTypingRelevant(){
+  return id>=0&&(reactive(id)||$('overlayOn').checked)
 }
 function rgbToHex(rgb,fallback='#57f9ff'){
   if(!Array.isArray(rgb)||rgb.length!==3)return fallback
@@ -499,6 +514,7 @@ function restoreDaemonPreset(eff){
     silent:true,
     skipScroll:true,
     skipAudioSub:true,
+    skipActivitySync:true,
     hitCount:eff.hitCount,
     playing:eff.playing!==false,
     time:Number.isFinite(eff.time)?eff.time:0
@@ -575,7 +591,7 @@ function idleStatusText(){
 }
 function updateScopeUi(){
   const live=Boolean(device?.live)
-  const typingRelevant=id>=0&&(reactive(id)||$('overlayOn').checked)
+  const typingRelevant=isTypingRelevant()
   const state=live?activityState:'off'
   $('typing').checked=live&&(state==='on'||state==='starting')
   $('typingScope').hidden=!live
@@ -585,7 +601,7 @@ function updateScopeUi(){
   toggle.dataset.state=state
   pill.dataset.state=state
   retry.hidden=state!=='error'
-  pill.hidden=!(live&&typingRelevant)
+  pill.hidden=!(live&&(typingRelevant||state!=='off'))
   if(state==='on'){
     toggle.textContent='All apps · Active'
     pill.textContent='Typing: All apps'
@@ -610,14 +626,33 @@ function updateScopeUi(){
       :idleStatusText()
   }
 }
+function syncTypingActivity(){
+  if(!device?.live||socket?.readyState!==WebSocket.OPEN||releasing)return
+  const needed=wantAllApps&&isTypingRelevant()
+  if(needed){
+    if(activityState==='off'){
+      activityState='starting'
+      post({type:'activity',enabled:true})
+      updateScopeUi()
+    }
+  }else if(activityState==='on'||activityState==='starting'){
+    activityState='off'
+    post({type:'activity',enabled:false})
+    updateScopeUi()
+  }
+}
 function setTypingScope(enabled,{persistPref=true}={}){
   const want=Boolean(enabled)
+  wantAllApps=want
   if(persistPref)saveAllApps(want)
-  $('connectAllApps').checked=want
-  pendingAllApps=want
   if(device?.live&&socket?.readyState===WebSocket.OPEN){
-    activityState=want?'starting':'off'
-    post({type:'activity',enabled:want})
+    if(want){
+      activityState='starting'
+      post({type:'activity',enabled:true})
+    }else{
+      activityState='off'
+      post({type:'activity',enabled:false})
+    }
   }else{
     activityState='off'
   }
@@ -626,10 +661,6 @@ function setTypingScope(enabled,{persistPref=true}={}){
 $('typing').onchange=()=>{
   setTypingScope($('typing').checked)
   $('typing').blur()
-}
-$('connectAllApps').onchange=()=>{
-  saveAllApps($('connectAllApps').checked)
-  $('connectAllApps').blur()
 }
 $('scopeToggle').onclick=()=>{
   setTypingScope(activityState!=='on'&&activityState!=='starting')
@@ -684,11 +715,7 @@ function connectLive(d,reattach=false){
     if(!reattach){
       syncLive()
       if(reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))post({type:'hit',slot:2})
-      if(pendingAllApps){
-        activityState='starting'
-        post({type:'activity',enabled:true})
-        updateScopeUi()
-      }
+      syncTypingActivity()
       if($('persistTray').checked)$('persistTray').onchange()
     }
     syncAudioSubscription()
@@ -703,7 +730,6 @@ function connectLive(d,reattach=false){
     }
     if(data==='activity-error'){
       activityState='error'
-      pendingAllApps=false
       updateScopeUi()
       return
     }
@@ -752,8 +778,7 @@ function output(d,msg,alreadyStopped=false){
   $('background').hidden=!d?.live
   if(!d?.reattach){
     $('persistTray').checked=false
-    pendingAllApps=Boolean(d?.live&&d.allApps)
-    activityState=pendingAllApps?'starting':'off'
+    activityState='off'
   }
   delete $('info').dataset.frames
   verify.hidden=!d?.canCheckZones
@@ -774,7 +799,6 @@ function output(d,msg,alreadyStopped=false){
 }
 async function scan(){
   $('scan').disabled=true;$('list').replaceChildren()
-  $('connectAllApps').checked=loadSavedAllApps()
   $('message').textContent='Scanning HP, Lenovo, ASUS, MSI, Acer, Alienware, Razer, ITE 8291, Dynamic Lighting, and OpenRGB…'
   try{
     const devices=await api('scan')
@@ -785,8 +809,7 @@ async function scan(){
       const suffix=d.native?'':' ('+d.points.length+' LEDs)'
       b.textContent='Stream to '+d.name+suffix
       b.onclick=()=>{
-        const allApps=Boolean(d.live&&$('connectAllApps').checked)
-        output({...d,allApps})
+        output(d)
         $('devices').close()
         $('connect').blur()
         if(reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))hit()
@@ -977,7 +1000,6 @@ fetch('/health').then(r=>r.ok?r.json():null).then(h=>{
   if(s?.state==='streaming'&&s.device){
     if(s.effect&&Number.isInteger(s.effect.effect))restoreDaemonPreset(s.effect)
     activityState=s.activity||'off'
-    pendingAllApps=activityState==='on'||activityState==='starting'
     output({...s.device,reattach:true},'Reconnected to '+s.device.name)
     $('persistTray').checked=Boolean(s.persistInTray)
     updateScopeUi()
