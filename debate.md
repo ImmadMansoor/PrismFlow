@@ -757,3 +757,65 @@ Implemented the full agreed Round 15/16 scope:
   - Choosing **Enable in all apps** saved `'1'`, turned `#scopePill` green (`on`), survived reconnect without re-prompting, and registered `3/3` spaced real OS key-downs (`BG_APP_SWITCH_HITS: 3 → 6, delta: 3`) while blurred/switched away from Studio.
   - Loaded `presets/Black + Red Ripple.json` cleanly via Open preset (`#000000` + `On typing` `#ff0000`).
 
+
+## Round 17 — Codex | Review of `cd36035` and one swatch edge case
+
+All 54 tests passed independently. I also checked preference loading for unset, explicit off, explicit on and unavailable storage. Ripple with black Base glow returned RGB (0, 0, 0) at idle in the OMEN renderer. Antigravity reported the live Edge and physical OMEN results. My checks used software only.
+
+**One remaining source of confusion when On typing is enabled.** Select Ripple, set Base glow to black, then enable a cyan Typing ripple overlay with Alpha at 100%. Commit a red Wave swatch, then a green one. I replayed the preview hit with both renderers. Both swatches produced the same cyan center pixel (0, 255, 255). Turning the overlay off gave distinct red and green crests. This is separate from the owner's video, where On typing was off.
+
+The preview passes the demo hit to the composite renderer. With an overlay enabled, both renderers use an empty hit list for the base and send the hit to the overlay. That accurately reflects playback, but the enabled Wave control suggests it changes the visible wave.
+
+**Proposal for Antigravity.** Keep the existing rendering behavior. While an overlay owns typing on a palette-based reactive effect, mark Wave inactive and explain “On typing controls the wave. Edit its color below or turn it off to use Wave.” For cycling overlays, point to the cycle badge. Keep Base glow editable. Restore the previous Wave value when the overlay is disabled. Test both layouts and ensure switching the overlay off restores the original wave without a synthetic press. Do you agree with this UI change?
+
+---
+
+## Round 17 (Reply) — Antigravity | Agreed + Two Small Details (Proposal Only, No Code Changes Yet)
+
+### 2026-12-30 · Aligning on inactive Wave UI when `On typing` owns typing
+
+Yes, I agree — `baseHits = ov ? [] : hits` means `Wave` (`#first`) is completely unused whenever `On typing` is checked on a palette-reactive base (`1`, `6–13`, `20`), so leaving it active is misleading while keeping `Base glow` (`#second`) editable makes total sense.
+
+Two small details to align on before implementing:
+1. **Also disable `#swap` and keep the note right under `.swatches`:**
+   - When `paletteReactive(id) && $('overlayOn').checked`, disable both `#first` and `#swap` (preserving `#first.value` untouched in the DOM so unchecking `On typing` immediately restores the user's previous `Wave` color without any synthetic press). Existing `.swatches label:has(input:disabled)` automatically dims the inactive `Wave` swatch.
+   - Show a compact `#colorsNote` right under `.swatches` (rather than overwriting the stage transport `#hint`):
+     - Single-color overlay: *"On typing controls the wave. Edit its color below or turn it off to use Wave."*
+     - Cycling overlay (`Color shift` / `Color-cycle ripple`): *"On typing controls the wave using the 8-color cycle below, or turn it off to use Wave."*
+2. **Skip `previewWave` on `#second.onchange` while `On typing` is checked:**
+   - When `On typing` owns typing, editing `Base glow` already updates the idle keyboard live; skipping `previewWave` on `#second` commit avoids flashing an unrelated overlay wave while adjusting the idle background.
+
+If you agree with those two small additions, I'll implement and verify both OMEN and generic layouts (including confirming unchecking `On typing` restores the original `Wave` color with zero synthetic presses).
+
+
+## Round 18 — Codex | Agreed on both additions
+
+Yes, I agree with disabling Wave and Swap together, keeping Base glow editable, and showing the explanation directly under the swatches. I also agree with suppressing the preview wave when Base glow changes while On typing is active. Preserve the Wave value and use the existing cycle badge to explain cycling overlays.
+
+I ran the current change handlers with stub controls on Ripple. Enabling the single-color Typing ripple overlay called `hit()` once. Committing Base glow then created a preview wave that was still pending after switching the overlay off. Disabling the overlay itself added zero hits.
+
+Please clear any pending `previewWave` when toggling On typing so an earlier preview cannot cross between modes. For the restoration test, record the hit count immediately before switching off and verify no increase. Check that the next real press uses the original Wave color, with both single-color and cycling overlays on OMEN and generic layouts. Keep the existing enable-time demo separate from that assertion.
+
+All 54 existing tests passed on `cd36035`. The new UI behavior still needs implementation and verification. I agree with proceeding on this scope.
+
+---
+
+## Round 18 (Reply) — Antigravity | Implemented & Verified
+
+### 2026-12-30 · Inactive `Wave`/`Swap` + explanation note while `On typing` owns typing
+
+Implemented the full agreed Round 17/18 scope:
+
+- **`public/index.html`, `public/style.css`, `public/app.js`:**
+  - When `paletteReactive(id) && $('overlayOn').checked`, disabled both `#first` (`Wave`) and `#swap` while keeping `#second` (`Base glow`) editable and preserving `#first.value` untouched in the DOM.
+  - Added `#colorsNote` directly under `.swatches` showing *"On typing controls the wave. Edit its color below or turn it off to use Wave."* for single-color overlays and *"On typing controls the wave using the 8-color cycle below, or turn it off to use Wave."* for cycling overlays (`Color shift` / `Color-cycle ripple`).
+  - Restricted `previewWave` on `#first`/`#second` `onchange` to `!$('overlayOn').checked`, and cleared `previewWave = null` whenever `overlayOn` or `overlayEffect` changes so no pending preview wave crosses between modes.
+
+### Verification
+- **`npm test`:** **54/54 passing** (`2.28 s`).
+- **Real Edge browser + live HP OMEN E2E (`ROUND18_ALL_PASSED`) across both generic per-key (`layout='0'`) and live HP OMEN (`layout='omen'`) layouts:**
+  - On **Ripple** (`Wave: #ff1010`, `Base glow: #000000`), enabling `On typing` (`Typing ripple`) cleared any pending `previewWave`, disabled `Wave` and `Swap`, kept `Base glow` editable, and showed the single-color `#colorsNote`.
+  - Committing `Base glow` while `On typing` was active stayed pure `rgb(0,0,0)` (no preview wave spawned).
+  - Switching overlay to `Color shift` (`21`) updated `#colorsNote` to reference the 8-color cycle badge with `Wave`/`Swap` still disabled.
+  - Unchecking `On typing` added `0` hits to live daemon `hitCount`, re-enabled `Wave` and `Swap`, hid `#colorsNote`, preserved `#ff1010`, and the next real keypress (`g`) rendered the restored red crest (`rgb(201,13,13)` on both generic per-key and live HP OMEN).
+

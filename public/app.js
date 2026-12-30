@@ -171,12 +171,19 @@ function settings(){
   $('overlaySwatch').hidden=overlayUsesCycle
   $('overlayCycleBadge').hidden=!overlayUsesCycle
   const baseUsesCycle=fixedCycleEffects.has(id)
+  const waveOverridden=paletteReactive(id)&&$('overlayOn').checked
   $('swatches').hidden=baseUsesCycle
   $('cycleStrip').hidden=!baseUsesCycle
   $('colorsCaption').textContent=baseUsesCycle?'Cycle palette (8 colors)':'Colors'
-  $('first').disabled=baseUsesCycle
+  $('first').disabled=baseUsesCycle||waveOverridden
   $('second').disabled=id===5||baseUsesCycle
-  $('swap').disabled=id===5||baseUsesCycle
+  $('swap').disabled=id===5||baseUsesCycle||waveOverridden
+  $('colorsNote').hidden=!waveOverridden
+  $('colorsNote').textContent=waveOverridden
+    ?(overlayUsesCycle
+      ?'On typing controls the wave using the 8-color cycle below, or turn it off to use Wave.'
+      :'On typing controls the wave. Edit its color below or turn it off to use Wave.')
+    :''
   updateCycleHighlight()
   $('audioSensVal').value=(+$('audioSens').value/100).toFixed(2)+'×'
   $('hexAu').textContent=$('audioColor').value.toUpperCase()
@@ -326,11 +333,12 @@ function play(run){
 }
 for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay','audioColor','audioSens'])$(name).oninput=settings
 for(const name of ['first','second'])$(name).onchange=()=>{
-  if(paletteReactive(id)&&!checking&&!$('calibration').open){
+  if(paletteReactive(id)&&!$('overlayOn').checked&&!checking&&!$('calibration').open){
     previewWave={x:.5,y:.5,slot:2,startMs:performance.now()}
   }
 }
 for(const name of ['overlayOn','overlayEffect','overlayBlend'])$(name).onchange=()=>{
+  if(name==='overlayOn'||name==='overlayEffect')previewWave=null
   settings()
   if(name==='overlayOn'){
     if($('overlayOn').checked&&![tapShift,splitFlip,colorRipple].includes(id)&&!fixedCycleEffects.has(+$('overlayEffect').value))hit()
