@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {EventEmitter} from 'node:events'
 import {makeOmen} from '../omen.js'
-import {createSessionManager} from '../playback.js'
+import {createSessionManager,renderer} from '../playback.js'
 
 function mockOmenDevice({failRelease=false}={}){
   const writes=[]
@@ -148,4 +148,200 @@ test('disconnect releases by default, persists only when persistInTray is enable
   assert.equal(last.persistInTray,true)
   await mgr2.stop({reason:'cleanup'})
   ws3.close()
+})
+
+test('tray disconnect clears stale focus, isolates preview sockets, and deduplicates focus handoff',async()=>{
+  const {omen}=mockOmenDevice()
+  const dev=omen.scan()
+  const frames=[]
+  const worker=mockWorker()
+  const origPost=worker.postMessage
+  worker.postMessage=msg=>{
+    if(msg?.type==='frame'){
+      frames.push(msg.colors)
+      setImmediate(()=>worker.emit('message',{type:'ready'}))
+      return
+    }
+    origPost(msg)
+  }
+
+  let pulseFn=null
+  let starts=0
+  const mgr=createSessionManager({
+    omen,
+    spawnWorker:()=>worker,
+    startActivity:(pulse,ready,failed)=>{
+      starts++
+      if(starts===1){
+        setImmediate(failed)
+        return ()=>{}
+      }
+      pulseFn=pulse
+      setImmediate(ready)
+      return ()=>{pulseFn=null}
+    }
+  })
+
+  const blackPalette=Array.from({length:256},()=>[0,0,0])
+  const solidBlackTyping={
+    type:'effect',
+    effect:5,
+    speed:1,
+    time:0,
+    playing:true,
+    reset:true,
+    brightness:0.9,
+    colors:{a:'#000000',b:'#1a0f3d'},
+    order:[0,1,2],
+    overlay:{enabled:true,effect:20,color:[215,249,255],strength:0.9,decay:1,blend:'screen'},
+    audio:null,
+    palette:blackPalette
+  }
+
+  const studio=mockWs()
+  mgr.attachClient(studio)
+  studio.emit('message',JSON.stringify({id:dev.id,name:dev.name}))
+  studio.emit('message',JSON.stringify(solidBlackTyping))
+  studio.emit('message',JSON.stringify({type:'focus',focused:true}))
+  studio.emit('message',JSON.stringify({type:'persist',enabled:true}))
+
+  // First helper start fails -> transitions to 'error', Retry succeeds -> 'on'
+  studio.emit('message',JSON.stringify({type:'activity',enabled:true}))
+  await new Promise(r=>setTimeout(r,20))
+  assert.equal(mgr.status().activity,'error')
+
+  studio.emit('message',JSON.stringify({type:'activity',enabled:true}))
+  await new Promise(r=>setTimeout(r,20))
+  assert.equal(mgr.status().activity,'on')
+  assert.equal(mgr.status().focused,true)
+
+  // Snapshot retains full preset colors + overlay for lossless reattach
+  const snap=mgr.status().effect
+  assert.deepEqual(snap.colors,{a:'#000000',b:'#1a0f3d'})
+  assert.equal(snap.overlay.enabled,true)
+  assert.deepEqual(snap.overlay.color,[215,249,255])
+
+  // Audio-preview-only socket sends audio-sub only (never joins controllers or focus)
+  const preview=mockWs()
+  mgr.attachClient(preview)
+  preview.emit('message',JSON.stringify({type:'audio-sub',enabled:true}))
+  assert.equal(mgr.status().focused,true)
+
+  // Closing the focused studio window to tray MUST clear focused -> false
+  studio.close()
+  await new Promise(r=>setTimeout(r,40))
+  assert.equal(mgr.status().state,'streaming')
+  assert.equal(mgr.status().focused,false)
+
+  // Helper pulse while in tray lights up the black-base typing overlay!
+  const beforeTrayPulse=frames.length
+  pulseFn()
+  await new Promise(r=>setTimeout(r,50))
+  const litTray=frames.slice(beforeTrayPulse).filter(f=>f.some(rgb=>rgb[0]>20||rgb[1]>20||rgb[2]>20))
+  assert.ok(litTray.length>=1,'Expected tray-mode helper pulse to illuminate keyboard')
+  assert.ok(litTray[0][2][0]>100,'Background pulse should originate in center zone (slot 2)')
+
+  // Two Studios: closing one preserves the other's focus and active session
+  const studioA=mockWs()
+  const studioB=mockWs()
+  mgr.attachClient(studioA)
+  mgr.attachClient(studioB)
+  studioA.emit('message',JSON.stringify({type:'attach'}))
+  studioB.emit('message',JSON.stringify({type:'attach'}))
+  studioA.emit('message',JSON.stringify({type:'focus',focused:true}))
+  studioB.emit('message',JSON.stringify({type:'focus',focused:true}))
+  studioA.emit('message',JSON.stringify({type:'persist',enabled:false}))
+  studioA.close()
+  await new Promise(r=>setTimeout(r,30))
+  assert.equal(mgr.status().state,'streaming')
+  assert.equal(mgr.status().focused,true)
+
+  // Closing the last controlling Studio with persistInTray=false MUST release even with audio preview still open!
+  studioB.close()
+  await new Promise(r=>setTimeout(r,40))
+  assert.equal(mgr.status().state,'released')
+  assert.equal(mgr.status().lastRelease?.reason,'ui_disconnect')
+
+  preview.close()
+})
+
+test('focus-handoff deduplication matches single-hit reference in both event orders and keeps distinct presses',async()=>{
+  const blackPalette=Array.from({length:256},()=>[0,0,0])
+  const preset={
+    effect:5,
+    speed:1,
+    time:0,
+    playing:true,
+    reset:true,
+    brightness:1,
+    order:[0,1,2],
+    overlay:{enabled:true,effect:20,color:[255,255,255],strength:1,decay:1,blend:'screen'},
+    audio:null,
+    palette:blackPalette
+  }
+
+  // Single-hit reference renderer: exactly one hit on slot 0 at t=1000
+  const ref=renderer({native:true,layout:'omen'})
+  ref.update(preset,1000)
+  ref.hit(0,1000,{source:'ui'})
+  const refFrameAtStart=ref.colors(1000)
+  const refFrameAtTravel=ref.colors(1255)
+  assert.equal(refFrameAtStart[0][0],255)
+  assert.equal(refFrameAtStart[2][0],0)
+
+  // Order A: helper pulse at slot 2 followed 20ms later by UI hit on slot 0 -> upgrades to single slot-0 hit
+  const orderA=renderer({native:true,layout:'omen'})
+  orderA.update(preset,1000)
+  orderA.hit(2,1000,{source:'helper'})
+  orderA.hit(0,1020,{source:'ui',replaceRecentHelperMs:90})
+  assert.deepEqual(orderA.colors(1020),refFrameAtStart)
+  assert.deepEqual(orderA.colors(1275),refFrameAtTravel)
+
+  // Order B (session manager): UI hit on slot 0 followed within <90ms by late helper pulse -> late pulse ignored
+  const {omen}=mockOmenDevice()
+  const dev=omen.scan()
+  const frames=[]
+  const worker=mockWorker()
+  const origPost=worker.postMessage
+  worker.postMessage=msg=>{
+    if(msg?.type==='frame'){
+      frames.push(msg.colors)
+      setImmediate(()=>worker.emit('message',{type:'ready'}))
+      return
+    }
+    origPost(msg)
+  }
+  let pulseFn=null
+  const mgr=createSessionManager({
+    omen,
+    spawnWorker:()=>worker,
+    startActivity:(pulse,ready)=>{pulseFn=pulse;setImmediate(ready);return ()=>{pulseFn=null}}
+  })
+  const ws=mockWs()
+  mgr.attachClient(ws)
+  ws.emit('message',JSON.stringify({id:dev.id,name:dev.name}))
+  ws.emit('message',JSON.stringify({type:'effect',...preset}))
+  ws.emit('message',JSON.stringify({type:'activity',enabled:true}))
+  await new Promise(r=>setTimeout(r,30))
+
+  // Clean empty history: UI hit(slot 0), immediately unfocus + late helper pulse within <90ms
+  const beforeOrderB=frames.length
+  ws.emit('message',JSON.stringify({type:'hit',slot:0,x:0.19,y:0.4}))
+  ws.emit('message',JSON.stringify({type:'focus',focused:false}))
+  pulseFn() // arrives <90ms after UI hit -> must be ignored so slot 2 stays dark at start!
+  await new Promise(r=>setTimeout(r,20))
+  const firstFrame=frames[beforeOrderB]
+  assert.ok(firstFrame,'Expected frame from UI hit')
+  assert.deepEqual(firstFrame,refFrameAtStart,'Late helper pulse must not add a second center-zone hit')
+
+  // Distinct press outside 90ms merge window (>120ms later) MUST trigger a second center-zone hit!
+  await new Promise(r=>setTimeout(r,130))
+  const beforeSecondPress=frames.length
+  pulseFn()
+  await new Promise(r=>setTimeout(r,60))
+  const secondFrames=frames.slice(beforeSecondPress)
+  assert.ok(secondFrames.some(f=>f[2][0]>200),'Distinct press outside 90ms window must trigger center-zone hit')
+
+  await mgr.stop({reason:'cleanup'})
+  ws.close()
 })

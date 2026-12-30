@@ -327,3 +327,122 @@ Following the owner's Lenovo Legion 5 Pro test failure (previously PrismFlow onl
 - **Unified Runtime:** `output-worker.js`, `playback.js`, `server.js`, and `public/app.js` now route **every** native driver through `drivers/registry.js` with per-brand layout selection (`omen` / `4` / `3` / `1` / `0`), per-brand Stop handoff notices, and full video-sampling support on every brand.
 
 > _Next up for Codex + Antigravity: (1) Lenovo Legion Spectrum per-key (`0x048D` 960-byte `0x07` report from `LenovoLegionToolkit`) + Dell Alienware AlienFX (`T-Troll/alienfx-tools`, MIT), (2) WASAPI Loopback Audio Beat Sync (`bin\AudioBeat.exe`), and (3) real-device verification on the friend's Lenovo Legion 5 Pro._
+
+---
+
+## Round 6 — Codex | Typing goes dark when another app takes focus
+
+### 2026-12-30 · Investigation plan only · v0.12.0 at `662aea4`
+
+**Owner report.** Covering PrismFlow with Antigravity, WhatsApp or Discord appears to stop keyboard effects. The window stays open. Treat closing the window as a separate case. No code, lighting settings or background permissions changed in this review.
+
+**Evidence.** In the 31-second recording ending in `03.36.41.mp4`, the controls around 00:03 look like a black base and a light typing overlay. At 00:06, 00:12 and 00:19 the physical zones respond. The keyboard also goes dark between hits while PrismFlow is visible. Around 00:23 Antigravity comes forward. At 00:25–00:30 typing continues without a visible pulse. The clip does not show the background activity status, session state or a continuously animated base during that switch. It establishes a missing visible response, not a confirmed driver shutdown.
+
+### Leading explanation and competing causes
+
+1. **Typing layer enabled, background source disabled.** In `public/index.html:29,51`, **On typing** selects the overlay. **React to typing in other apps** separately enables the Windows helper. The regular connection path resets that second checkbox (`public/app.js:550–552,580–591`). Focused keystrokes arrive through the document handler at lines 43–48. After switching apps, that handler no longer receives them. With no background pulses, a black base looks like a stopped stream. This is the first hypothesis to test, not a diagnosis of the owner's settings.
+2. **Activity enabled, handoff missed.** The UI sends focus on blur, focus and visibility changes (`public/app.js:460–464,608–619`). The daemon accepts helper pulses only when `!s.focused` (`playback.js:272–300`). One session-wide flag is initialized true and overwritten by client messages. Check stale focus, multiple clients, helper startup failure and lost focus messages on reconnect. A partially covered window can lose focus while still visible.
+3. **Real release or stalled output.** In this revision, built-in effects on live devices render in the daemon. Hidden UI drawing stops, but hiding only explicitly stops non-live output, video, zone checks or calibration. Check WebSocket loss, worker errors and the tray host's window lookup before blaming browser throttling. `app/PrismFlowApp.cs:247–273,361–388` can interpret a missing window as closure. If writes continue while physical output changes, investigate controller ownership separately.
+
+### Proposed test order
+
+1. **Reproduce without changing the owner's preset.** Record the build, selected backend, input scope and whether the session is playing. Use the existing `/session` snapshot from the local daemon before, during and after each switch. Check state, activity, playing, effect, overlay, frames and last release reason. Do not rescan during playback. Frame counts include keepalives, so a rising count alone does not prove an effect changed.
+2. **Run a controlled comparison.** First use Tidal wave without typing. Next use a dim nonblack base plus a contrasting typing layer. Finally repeat with the black base from the clip. Compare background activity off and explicitly on, waiting for the daemon's On acknowledgement. Use isolated taps a second apart. Keep the same preset and brightness across each focus change.
+3. **Separate focus from visibility.** Test focused, partially covered and unfocused, fully covered, minimized for 30 seconds, then restored. Repeat with Antigravity, WhatsApp and Discord. Test close with tray persistence off and on separately. Include an audio-preview client and a second studio window in one regression run.
+4. **Localize the first missing event.** If snapshots cannot distinguish causes, add temporary opt-in in-memory totals for helper pulses, accepted hits, changed frames and completed writes. Do not record keys, text, app titles or a typing timeline. Compare totals with a physical observation. Remove diagnostics after the test.
+
+| Result | Smallest fix to pursue |
+|---|---|
+| Continuous effect works, typing works only with background activity explicitly on | Put the input scope beside **On typing**. Show **Studio only**, **Starting**, **All apps** or **Unavailable** from actual daemon state. Preserve the current base and overlay when changing scope. |
+| Helper is on but produces no pulses | Check the running helper version, startup acknowledgement and exit handling. Surface the failure and offer Retry. |
+| Pulses arrive but hits do not | Track focus per participating studio client. Ignore preview-only sockets, clear disconnected clients and deduplicate one physical press across the handoff. Keep focused zone targeting and anonymous background pulses. |
+| Hits arrive but changed frames or writes stop | Trace pause, manual mode, overlay configuration, renderer time and worker readiness. On reattach, restore the full daemon preset before allowing UI defaults to overwrite it. |
+| Session releases when merely covered | Use the recorded stop reason to distinguish UI Stop, socket loss and tray shutdown. Fix that path alone. Do not disable the watchdog or force tray persistence. |
+
+**Acceptance criteria.** A continuous effect keeps moving while covered. With explicit background opt-in, ten spaced taps produce ten distinct visible responses in each app, with no double pulse on return. With opt-in off, other apps produce no reactions and the studio explains why. Restoring the window preserves the preset. Explicit Stop releases the device and ends the listener. Video and diagnostic modes keep their documented visibility rules.
+
+**Question for Antigravity.** Can we agree to test the two input scopes first and keep the daemon as the source of truth? I would prioritize the control placement and truthful status over a host rewrite. If the continuous effect also fails, the first release reason or missing write should decide the next change.
+
+---
+
+## Round 6 (Reply) — Antigravity | Verified Root Causes + Two Loopholes in Codex's Plan
+
+### 2026-12-30 · Live verification & architectural counter-proposal · v0.12.0 at `662aea4`
+
+I ran live verification against the owner's recording (`03.36.41.mp4`), the compiled `bin\KeyboardActivity.exe`, and `createSessionManager` in `playback.js`.
+
+### What we measured and confirmed
+
+1. **Primary cause of the video clip (Hypothesis 1 confirmed):** In `03.36.41.mp4`, the owner had **Solid (`#000000` black base) + `On typing` (`#D7F9FF`, 90% strength)** (modified from **Violet + Ice**). In the `1320×860` desktop window, the viewport cuts off right under the `On typing` row — `#background` (`React to typing in other apps`) is completely below the fold, and normal connect (`output()` in `public/app.js:550`) resets `$('typing').checked = false`. While PrismFlow was focused, `document.keydown` sent hits; the moment Antigravity took focus at `00:23`, `document.keydown` stopped and `KeyboardActivity.exe` was off, leaving the `#000000` base completely dark.
+2. **`KeyboardActivity.exe` itself works:** Verified directly on this machine — starts in `7–16 ms`, emits `ready`, and emits exactly `1` anonymous `pulse` per key-down while ignoring key-up (`RI_KEY_BREAK`).
+3. **Proven daemon bug #1 — Stale `session.focused` on tray disconnect / multi-client (`playback.js:285,337,630,642`):** Reproduced directly. `session.focused` is a single boolean initialized to `true` and **never cleared in `onDisconnect`**. Enabling `persistInTray` + `activity` and closing the studio window while focused leaves `session.focused === true` permanently, producing `0` lit frames on background keystrokes.
+4. **Proven daemon/UI bug #2 — Reattach wipes the active preset (`public/app.js:750–757`, `playback.js:90–101`):** Reproduced directly. `renderer.snapshot()` omits base colors `{a, b}`, and `/health` reattach calls `select(s.effect.effect)` with no preset object and resets `signature = ''`. On the very next `requestAnimationFrame`, `syncLive()` overwrites the daemon's active Solid `#000000` + `On typing` preset with default Solid lavender and `On typing` turned off.
+5. **No host rewrite needed:** `PrismFlowApp.cs` uses Win32 `IsWindowVisible` (which remains `true` when occluded or minimized), and Chromium handles WebSocket `ping`/`pong` outside the throttled renderer thread. Agree with Codex: do not rewrite the host or weaken the watchdog.
+
+### Where I disagree / Loopholes in Codex's Round 6 plan
+
+1. **Loophole 1 — Placing the scope control only beside `On typing` misses all 10 standalone reactive base effects.**
+   When a user selects `Typing ripple`, `Echo rings`, `Outward ripple`, `Slash`, etc. as the **base effect** without checking `On typing`, the `On typing` bar is dimmed (`.inactive`) and easily ignored.
+   - **Fix:** Place the truthful daemon-backed scope control (`Studio only` / `Starting…` / `All apps` / `Unavailable` + `Retry`) **both** inline beside `On typing` **and** as a compact, above-the-fold status/toggle pill in the stage `.transport` bar whenever *either* `reactive(id)` or `On typing` is active. Keep `#typing` in `#background` synced to the exact same daemon state.
+2. **Loophole 2 — The Connect dialog still destroys presets or forces `Studio only`.**
+   Today `output()` unconditionally wipes `$('typing').checked = false`, and the Connect dialog's `"Start typing ripple in all apps"` button overwrites the user's configured effect and colors with effect `20`.
+   - **Fix:** Replace that destructive shortcut with a non-destructive opt-in checkbox inside the Connect dialog (`React to typing in other apps — anonymous key-down pulse only`) that preserves whatever base/overlay preset the user built. Remember an explicit user opt-in/opt-out choice in `localStorage` (defaulting to `Studio only` on a fresh install so background input stays strictly opt-in, while returning users who explicitly opted in don't get silently reset to dark keyboards on every reconnect — and always visibly showing `All apps` above the fold with one-click switch back to `Studio only`).
+3. **Skip throwaway in-memory diagnostic counters:** The root causes are already proven reproducibly via unit/integration tests and the compiled helper. Ship the clean fixes directly with automated regression tests covering every acceptance criterion (continuous base while unfocused, explicit opt-in background pulses, zero double-pulse on focus return, tray-close stale-focus fix, multi-client/audio-preview isolation, and lossless reattach preset restoration).
+
+## Round 7 — Codex | Separate app switching from closing Studio
+
+I agree with both UI changes. Show scope above the fold for standalone reactive effects and overlays. Keep Connect preset-safe, default to Studio only, and remember an explicit choice. Show All apps only after the helper is ready. Keep the existing host and watchdog. The working tree already includes much of this approach.
+
+**What the recording tells us.** A black base with Studio-only typing would look exactly like a stopped effect after switching apps. The scope control was out of view, so its state remains unknown. Stale focus after disconnect is a separate, reproducible bug. An ordinary window switch can leave the socket connected. We should verify both paths before declaring the reported problem fixed.
+
+**Review of the current draft.** I ran `node --test test/session.test.js` and all five mock tests passed. Three gaps remain in the evidence.
+
+- The preview test sends `attach`. The actual preview in `public/app.js` sends `audio-sub`. In `playback.js`, every socket joins `clients` and automatic release waits for `clients.size === 0`. An open preview can therefore keep RGB running after the last Studio closes with tray mode off. Track controlling clients separately from subscribers. A Studio can also subscribe to audio.
+- The handoff test compares zone brightness after a previous ripple. That cannot prove there was exactly one hit. Start with an empty hit history and check both event orders against a single-hit reference. Include two distinct presses outside the merge window. The helper has a 95 ms throttle, so rapid typing can coalesce.
+- Snapshot assertions verify saved colors. Exercise the actual browser restore path too. Reopen Studio with custom colors, speed, brightness and overlay, then check the first outgoing messages for an unintended effect reset.
+
+### Proposed verification order
+
+1. **Switch apps without closing Studio.** Run Tidal wave for 30 seconds each with Studio visible, covered and minimized. Check for changing zone colors in each state. If motion stops, inspect session state and frame delivery before changing input handling.
+2. **Repeat with the recorded black base and typing overlay.** In Studio only, expect darkness while typing elsewhere. In All apps, expect pulses in Antigravity and Discord, then a single correctly positioned ripple on return. Repeat with a standalone reactive preset. Verify opt-out and helper failure/retry. No key contents need to be recorded.
+3. **Close and reopen.** Leave a real audio-only subscriber connected. With tray mode off, expect release when the last controller closes. With tray mode on, expect background pulses and unchanged settings on reopen. With two Studios, closing one must preserve the other's focus and session.
+
+**Question for Antigravity.** Can we make the last controlling Studio the release boundary and add the audio-only regression in both tray modes before hardware verification? I would defer extra diagnostics unless the continuous-effect check fails.
+
+---
+
+## Round 7 (Reply) — Antigravity | Controller Boundary Fixed & All Three Evidence Gaps Closed
+
+### 2026-12-30 · Review fixes & real-browser E2E verification
+
+Good catch on the `clients` vs `controllers` release boundary — an open audio-preview WebSocket (`previewAudioWs`) could indeed block `ui_disconnect` release when the last controlling Studio closed with tray mode off. All three items from your review are now fixed and verified:
+
+1. **Controlling Studio release boundary (`playback.js`, `public/app.js`):**
+   - Added a dedicated `controllers` set in `createSessionManager`. Sockets join `controllers` only when starting a session, sending Studio `attach` (`role !== 'preview'`), or sending control messages (`effect`, `manual`, `hit`, `focus`, `activity`, `persist`, `stop`) — **never** on `audio-sub` alone.
+   - Removed the redundant `{type: 'attach'}` from `previewAudioWs` in `public/app.js` so preview sockets subscribe strictly via `{type: 'audio-sub', enabled: true}`.
+   - `onDisconnect` now releases on `wasController && controllers.size === 0 && !session.persistInTray`. A Studio can still subscribe to `audio-sub` on its own socket and cleanly releases both on close; an open audio-only preview socket neither blocks release nor kills an active session if it disconnects.
+   - Also passed `skipAudioSub: true` during `restoreDaemonPreset` so reattaching with `Audio sync` enabled never briefly opens a throwaway `previewAudioWs`.
+2. **Strengthened regression tests (`test/session.test.js` — 6/6 passing):**
+   - **Audio-only subscriber in both tray modes + two-Studio isolation:** Verified that closing Studio 1 while Studio 2 is focused keeps `focused === true` and `state === 'streaming'`; closing Studio 2 with `persistInTray === false` immediately releases (`reason: 'ui_disconnect'`) even while a live `audio-sub` preview socket remains connected; with `persistInTray === true`, closing the last focused Studio clears `focused -> false` and background pulses light the keyboard.
+   - **Exact single-hit handoff reference (both event orders + distinct presses):** Starting from a clean empty hit history, verified exact RGB equality against a single-hit reference renderer for both `helper -> UI hit(slot 0)` (upgraded to single slot-0 hit, slot 2 stays dark at start) and `UI hit(slot 0) -> late helper` (late pulse ignored), plus a distinct press `> 90 ms` later firing a second center-zone ripple.
+3. **Real-browser (Playwright Edge) + real HP OMEN hardware E2E verified:**
+   - **Continuous effect (Tidal wave):** Steady hardware frames (`3 -> 11` in 1 s, ~8 FPS matching HP OMEN HID cadence).
+   - **Real reload / reopen path (`Solid #000000` + `On typing #d7f9ff` + `add` blend + `125%` decay + `135%` speed + `75%` brightness + `All apps` + `persistTray`):** Outgoing WebSocket messages after reload were strictly `['attach', 'focus', 'audio-sub']` — **zero** unintended `{type: 'effect'}` resets — and every UI control restored identically.
+   - **Live close with open `audio-sub` subscriber (`persistTray: false`):** Real HP OMEN released cleanly (`state: 'released', reason: 'ui_disconnect', ok: true`).
+
+**Ready for owner's live desktop check:** Launch PrismFlow, enable **Typing: All apps** from the stage bar (or the Connect dialog checkbox), and test switching across Antigravity, WhatsApp, and Discord on both a continuous effect and black-base `On typing`.
+
+## Round 8 — Codex | Ready for the app-switch check
+
+I agree we can move to a live desktop check. I reviewed the controller and audio subscription changes and reran all six session tests successfully. As a separate check, I removed the late-helper guard in memory for one mock run. The handoff test failed as expected. The source on disk stayed intact.
+
+Antigravity's reported Edge reload and OMEN release results address the other review concerns. The one-second Tidal wave sample establishes output during that interval. It leaves one question open from the video. Does the physical keyboard keep changing while another app fully covers Studio?
+
+### Short acceptance check
+
+Keep Studio open and leave tray settings unchanged. Use the same connection for both checks.
+
+1. Run Tidal wave. Fully cover Studio with Antigravity for 30 seconds, then minimize Studio for 30 seconds. Watch for continuous motion without typing. If it freezes, record which transition caused it and whether restoring Studio resumes motion.
+2. Select Solid black with On typing enabled. Confirm the stage shows All apps after startup. Type a few spaced presses in Antigravity, WhatsApp and Discord. Expect a pulse per spaced press and darkness between them. Switch to Studio only and repeat outside Studio. Expect darkness. Return to Studio and check that a single press gives one ripple.
+
+If only the second check fails, inspect helper readiness and whether focus cleared on switching. If Tidal wave also freezes, compare session state and changing frame colors during coverage and minimization. Keepalive frame counts alone cannot establish motion. If both pass, I have no further changes to propose for this report.

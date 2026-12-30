@@ -17,6 +17,10 @@ function validOrder(order){
   return Array.isArray(order)&&order.length===3&&order.slice().sort().join()==='0,1,2'
 }
 
+function validHex(value){
+  return typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)
+}
+
 export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
   const useOmenLayout=layout==='omen'||(layout===undefined&&native)
   const count=Number.isInteger(zoneCount)?zoneCount:(points.length<=8?points.length:0)
@@ -33,25 +37,36 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     const order=validOrder(c.order)?c.order:[0,1,2]
     const overlay=normalizeOverlay(c.overlay)
     const audio=normalizeAudio(c.audio)
+    const colors=c.colors&&validHex(c.colors.a)&&validHex(c.colors.b)
+      ?{a:c.colors.a.toLowerCase(),b:c.colors.b.toLowerCase()}
+      :null
     if(!cfg||cfg.effect!==c.effect||c.reset)hits=[]
-    cfg={...c,brightness,order,overlay,audio}
+    cfg={...c,brightness,order,overlay,audio,colors}
     origin=now
     manual=null
   }
   function setAudioState(state){
     audioState=state
   }
-  function hit(slotOrPoint,now){
+  function hit(slotOrPoint,now,opts={}){
     if(!cfg||manual||!cfg.playing)return
+    let entry
     if(typeof slotOrPoint==='number'){
       if(!Number.isInteger(slotOrPoint)||slotOrPoint<0||slotOrPoint>3)return
       const [x,y]=omenPoints[slotOrPoint]
-      hits.push({slot:slotOrPoint,x,y,t:clock(now),fresh:true})
+      entry={slot:slotOrPoint,x,y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now}
     }else if(slotOrPoint&&Number.isFinite(slotOrPoint.x)&&Number.isFinite(slotOrPoint.y)){
       const slot=Number.isInteger(slotOrPoint.slot)&&slotOrPoint.slot>=0&&slotOrPoint.slot<=3
         ?slotOrPoint.slot:2
-      hits.push({slot,x:slotOrPoint.x,y:slotOrPoint.y,t:clock(now),fresh:true})
+      entry={slot,x:slotOrPoint.x,y:slotOrPoint.y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now}
     }else return
+    const replaceMs=opts.replaceRecentHelperMs||0
+    const prev=hits[hits.length-1]
+    if(replaceMs>0&&prev?.source==='helper'&&now-prev.wallTime<=replaceMs){
+      hits[hits.length-1]=entry
+      return
+    }
+    hits.push(entry)
     if(hits.length>24)hits.shift()
   }
   function setPlaying(playing,now){
@@ -91,6 +106,7 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
       time:clock(now),
       playing:cfg.playing,
       brightness:cfg.brightness,
+      colors:cfg.colors||null,
       overlay:cfg.overlay,
       audio:cfg.audio
     }
@@ -121,6 +137,7 @@ export function createSessionManager({
   let session=null
   let lastRelease=null
   const clients=new Set()
+  const controllers=new Set()
   const audioSubs=new Set()
   let stopAudioHandle=null
   let audioStatus='off'
@@ -228,6 +245,10 @@ export function createSessionManager({
     for(const ws of clients)if(ws.readyState===1)ws.send(text)
   }
 
+  function isFocused(s){
+    return Boolean(s&&s.focusedClients.size>0)
+  }
+
   function status(){
     const now=performance.now()
     return {
@@ -247,6 +268,7 @@ export function createSessionManager({
         live:true
       }:null,
       playing:session?session.player.snapshot(now)?.playing??true:false,
+      focused:isFocused(session),
       persistInTray:session?session.persistInTray:false,
       activity:session?session.activityState:'off',
       audio:audioStatus,
@@ -276,15 +298,20 @@ export function createSessionManager({
       emitStatus()
       return
     }
-    if(s.stopInput)return
+    if(s.stopInput){
+      emitStatus()
+      return
+    }
     s.activityState='starting'
     emitStatus()
     s.stopInput=startActivity(()=>{
       if(session!==s||state!=='streaming')return
-      if(!s.focused){
-        s.player.hit(s.layout==='omen'?2:{x:.5,y:.5,slot:2},performance.now())
-        draw(s)
-      }
+      if(isFocused(s))return
+      const now=performance.now()
+      if(now-s.lastUiHitAt<90)return
+      s.lastHelperHitAt=now
+      s.player.hit(s.layout==='omen'?2:{x:.5,y:.5,slot:2},now,{source:'helper'})
+      draw(s)
     },()=>{
       if(session!==s||state!=='streaming')return
       s.activityState='on'
@@ -375,7 +402,9 @@ export function createSessionManager({
         sent:-Infinity,
         timer:null,
         frames:0,
-        focused:true,
+        focusedClients:new Set(),
+        lastUiHitAt:-Infinity,
+        lastHelperHitAt:-Infinity,
         persistInTray:false,
         stopInput:null,
         activityState:'off',
@@ -457,7 +486,9 @@ export function createSessionManager({
       sent:-Infinity,
       timer:null,
       frames:0,
-      focused:true,
+      focusedClients:new Set(),
+      lastUiHitAt:-Infinity,
+      lastHelperHitAt:-Infinity,
       persistInTray:false,
       stopInput:null,
       activityState:'off',
@@ -591,6 +622,7 @@ export function createSessionManager({
         const msg=JSON.parse(raw)
         if(msg.type==='attach'){
           clearTimeout(auth)
+          if(msg.role!=='preview')controllers.add(client)
           sendJson(client,{type:'status',...status()})
           return
         }
@@ -604,16 +636,19 @@ export function createSessionManager({
         }
         if(msg.type==='stop'){
           clearTimeout(auth)
+          controllers.add(client)
           stop({fallbackColor:msg.fallbackColor,reason:'user_stop'})
           return
         }
         if(!session){
           if(!msg.id||(!resolveNative(msg.id)&&!bridge?.owns?.(msg.id)))return client.close()
           clearTimeout(auth)
+          controllers.add(client)
           start(msg.id,{name:msg.name})
           return
         }
         clearTimeout(auth)
+        controllers.add(client)
         if(msg.id&&session.id===msg.id){
           sendJson(client,{type:'status',...status()})
           return
@@ -630,12 +665,17 @@ export function createSessionManager({
             break
           case 'manual': session.player.setManual(msg.colors);break
           case 'hit':
+            session.lastUiHitAt=now
             session.player.hit(
               Number.isFinite(msg.x)&&Number.isFinite(msg.y)?{x:msg.x,y:msg.y,slot:msg.slot}:msg.slot,
-              now
+              now,
+              {source:'ui',replaceRecentHelperMs:90}
             )
             break
-          case 'focus': session.focused=msg.focused!==false;break
+          case 'focus':
+            if(msg.focused===true)session.focusedClients.add(client)
+            else session.focusedClients.delete(client)
+            break
           case 'activity': setActivity(session,msg.enabled===true);break
           case 'persist': setPersistInTray(msg.enabled===true);break
           default: return client.close()
@@ -649,9 +689,11 @@ export function createSessionManager({
     function onDisconnect(){
       clearTimeout(auth)
       clearInterval(ping)
+      const wasController=controllers.delete(client)
       clients.delete(client)
       audioSubs.delete(client)
-      if(clients.size===0&&session&&!session.persistInTray&&state==='streaming'){
+      session?.focusedClients?.delete(client)
+      if(wasController&&controllers.size===0&&session&&!session.persistInTray&&state==='streaming'){
         stop({reason:'ui_disconnect'})
       }else{
         syncAudioCapture()

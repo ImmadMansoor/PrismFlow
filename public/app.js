@@ -88,7 +88,6 @@ function syncAudioSubscription(){
   const ws=previewAudioWs=new WebSocket('ws://'+location.host+'/live')
   ws.onopen=()=>{
     if(previewAudioWs!==ws)return ws.close()
-    ws.send(JSON.stringify({type:'attach'}))
     ws.send(JSON.stringify({type:'audio-sub',enabled:true}))
   }
   ws.onmessage=({data})=>{
@@ -154,6 +153,7 @@ function settings(){
   nextDraw=0
   palette=chroma.scale(['#030411',b,a,chroma.mix(a,'white',.48)]).domain([0,.38,.83,1]).colors(256,'rgb')
   if(id===5)palette[255]=chroma(a).rgb()
+  updateScopeUi()
 }
 function applyOverlayControls(ov){
   $('overlayOn').checked=Boolean(ov?.enabled)
@@ -163,24 +163,24 @@ function applyOverlayControls(ov){
   $('overlayBlend').value=ov?.blend||'screen'
   $('overlayDecay').value=ov?.decay??100
 }
-function applyAudioControls(au){
+function applyAudioControls(au,skipSub=false){
   $('audioOn').checked=Boolean(au?.enabled)
   $('audioColor').value=au?.color||'#ff2458'
   $('audioSens').value=au?.sensitivity??120
   $('audioMode').value=au?.mode||'beat-pulse'
   $('audioBlend').value=au?.blend||'screen'
-  syncAudioSubscription()
+  if(!skipSub)syncAudioSubscription()
 }
-function select(i,p){
-  liveReset=true
+function select(i,p,opts={}){
+  liveReset=!opts.preserveLive
   if(checking)checkZones(false)
-  id=i;hits=[];t=0
+  id=i;hits=[];t=opts.time??0
   const [name,,a,b]=effects[i]||['Video loop',null,'#ffffff','#000000']
   $('title').textContent=name
   $('first').value=p?.a||a;$('second').value=p?.b||b
   $('speed').value=p?.speed??100;$('brightness').value=p?.brightness??85
   applyOverlayControls(p?.overlay)
-  applyAudioControls(p?.audio)
+  applyAudioControls(p?.audio,Boolean(opts.skipAudioSub))
   $('colors').style.visibility=i===-1?'hidden':'visible'
   $('second').disabled=i===5
   $('swap').disabled=i===5
@@ -191,12 +191,12 @@ function select(i,p){
     b.setAttribute('aria-pressed',String(i===j))
   })
   $('import').classList.toggle('active',i===-1)
-  if(p){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
+  if(p&&!opts.skipScroll){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
   if(i===typingRipple)$('hint').textContent='Type to light a zone. Stop typing and it fades.'
-  else if(reactive(i)||$('overlayOn').checked)hit()
+  else if(!opts.silent&&(reactive(i)||$('overlayOn').checked))hit()
   if(i===-1)video.currentTime=0
-  play(true)
+  play(opts.playing!==false)
 }
 const thumbnails=[]
 const visible=new Set()
@@ -402,6 +402,60 @@ for(const b of $('answers').children)b.onclick=()=>{
   $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
 }
 let socket,signature='',liveReset=true,hiddenAt=null,releasing=false
+let activityState='off',pendingAllApps=false,appModeActive=false
+const allAppsPrefKey='prismflowAllApps'
+function loadSavedAllApps(){
+  try{return localStorage.getItem(allAppsPrefKey)==='1'}catch{return false}
+}
+function saveAllApps(enabled){
+  try{localStorage.setItem(allAppsPrefKey,enabled?'1':'0')}catch{}
+}
+function rgbToHex(rgb,fallback='#57f9ff'){
+  if(!Array.isArray(rgb)||rgb.length!==3)return fallback
+  return '#'+rgb.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('')
+}
+function currentLiveSignature(){
+  const ov=currentOverlay()
+  const au=currentAudio()
+  const ovSig=ov?[ov.effect,...ov.color,ov.strength,ov.decay,ov.blend].join(','):'off'
+  const auSig=au?[au.mode,...au.color,au.sensitivity,au.blend].join(','):'off'
+  return [id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order,ovSig,auSig].join('/')
+}
+function restoreDaemonPreset(eff){
+  if(!eff||!Number.isInteger(eff.effect)||!effects[eff.effect])return
+  const [,,defA,defB]=effects[eff.effect]
+  const preset={
+    a:eff.colors?.a||defA,
+    b:eff.colors?.b||defB,
+    speed:Math.max(25,Math.min(200,Math.round((eff.speed??1)*100))),
+    brightness:Math.max(0,Math.min(100,Math.round((eff.brightness??1)*100))),
+    overlay:eff.overlay?.enabled?{
+      enabled:true,
+      effect:eff.overlay.effect,
+      color:rgbToHex(eff.overlay.color,'#57f9ff'),
+      strength:Math.round((eff.overlay.strength??0.85)*100),
+      decay:Math.round((eff.overlay.decay??1)*100),
+      blend:eff.overlay.blend||'screen'
+    }:null,
+    audio:eff.audio?.enabled?{
+      enabled:true,
+      mode:eff.audio.mode,
+      color:rgbToHex(eff.audio.color,'#ff2458'),
+      sensitivity:Math.round((eff.audio.sensitivity??1.2)*100),
+      blend:eff.audio.blend||'screen'
+    }:null
+  }
+  select(eff.effect,preset,{
+    preserveLive:true,
+    silent:true,
+    skipScroll:true,
+    skipAudioSub:true,
+    playing:eff.playing!==false,
+    time:Number.isFinite(eff.time)?eff.time:0
+  })
+  signature=currentLiveSignature()
+  liveReset=false
+}
 function post(data){
   if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(data))
 }
@@ -437,9 +491,7 @@ function syncLive(manual){
   if(id<0||checking||$('calibration').open)return
   const ov=currentOverlay()
   const au=currentAudio()
-  const ovSig=ov?[ov.effect,...ov.color,ov.strength,ov.decay,ov.blend].join(','):'off'
-  const auSig=au?[au.mode,...au.color,au.sensitivity,au.blend].join(','):'off'
-  const next=[id,playing,$('speed').value,$('brightness').value,$('first').value,$('second').value,...order,ovSig,auSig].join('/')
+  const next=currentLiveSignature()
   if(next===signature&&!liveReset)return
   const scale=+$('brightness').value/100
   post({
@@ -450,6 +502,7 @@ function syncLive(manual){
     playing,
     reset:liveReset,
     brightness:scale,
+    colors:{a:$('first').value,b:$('second').value},
     order:device?.canCalibrate?order:[0,1,2],
     overlay:ov,
     audio:au,
@@ -463,16 +516,88 @@ function focusLive(){
 window.addEventListener('focus',focusLive)
 window.addEventListener('blur',focusLive)
 const defaultStatus='Built-in effects keep playing while minimized.'
+function idleStatusText(){
+  return appModeActive
+    ?'Desktop app · Stops and releases keyboard on close unless tray persistence is enabled.'
+    :defaultStatus
+}
+function updateScopeUi(){
+  const live=Boolean(device?.live)
+  const typingRelevant=id>=0&&(reactive(id)||$('overlayOn').checked)
+  const state=live?activityState:'off'
+  $('typing').checked=live&&(state==='on'||state==='starting')
+  $('typingScope').hidden=!live
+  const toggle=$('scopeToggle')
+  const retry=$('scopeRetry')
+  const pill=$('scopePill')
+  toggle.dataset.state=state
+  pill.dataset.state=state
+  retry.hidden=state!=='error'
+  pill.hidden=!(live&&typingRelevant)
+  if(state==='on'){
+    toggle.textContent='All apps · Active'
+    pill.textContent='Typing: All apps'
+    pill.title='Reacting to key-down activity in all apps (no key names or text). Click to switch to Studio only.'
+    $('activityState').textContent='All apps · Key-down activity only. No key names, text, or app titles. Ripples start in the middle.'
+  }else if(state==='starting'){
+    toggle.textContent='Starting…'
+    pill.textContent='Typing: Starting…'
+    pill.title='Starting local key-down activity helper…'
+    $('activityState').textContent='Starting local keyboard activity…'
+  }else if(state==='error'){
+    toggle.textContent='Unavailable'
+    pill.textContent='Typing: Unavailable · Retry'
+    pill.title='Background key-down activity could not start. Click to retry.'
+    $('activityState').textContent='Keyboard activity unavailable in other apps. Click Retry or continue in Studio only.'
+  }else{
+    toggle.textContent='Studio only · Enable all apps'
+    pill.textContent='Typing: Studio only · Enable all apps'
+    pill.title='Currently reacts only while PrismFlow is focused. Click to react in all apps (anonymous key-down pulse only).'
+    $('activityState').textContent=live&&typingRelevant
+      ?'Studio only · Typing reacts while PrismFlow is focused. Enable All apps to react while using other apps.'
+      :idleStatusText()
+  }
+}
+function setTypingScope(enabled,{persistPref=true}={}){
+  const want=Boolean(enabled)
+  if(persistPref)saveAllApps(want)
+  $('connectAllApps').checked=want
+  pendingAllApps=want
+  if(device?.live&&socket?.readyState===WebSocket.OPEN){
+    activityState=want?'starting':'off'
+    post({type:'activity',enabled:want})
+  }else{
+    activityState='off'
+  }
+  updateScopeUi()
+}
 $('typing').onchange=()=>{
-  $('activityState').textContent=$('typing').checked?'Starting local keyboard activity…':defaultStatus
-  post({type:'activity',enabled:$('typing').checked})
+  setTypingScope($('typing').checked)
   $('typing').blur()
+}
+$('connectAllApps').onchange=()=>{
+  saveAllApps($('connectAllApps').checked)
+  $('connectAllApps').blur()
+}
+$('scopeToggle').onclick=()=>{
+  setTypingScope(activityState!=='on'&&activityState!=='starting')
+  $('scopeToggle').blur()
+}
+$('scopeRetry').onclick=()=>{
+  setTypingScope(true)
+  $('scopeRetry').blur()
+}
+$('scopePill').onclick=()=>{
+  setTypingScope(activityState==='error'||(activityState!=='on'&&activityState!=='starting'))
+  $('scopePill').blur()
 }
 function applySessionState(msg){
   if(typeof msg.frames==='number'&&msg.frames>0)$('info').dataset.frames=String(msg.frames)
   if(typeof msg.persistInTray==='boolean')$('persistTray').checked=msg.persistInTray
-  if(msg.activity==='on')$('activityState').textContent='On · Activity only (key-down). No key names or text. Ripples start in the middle.'
-  else if(msg.activity==='off'&&!$('typing').checked)$('activityState').textContent=defaultStatus
+  if(typeof msg.activity==='string'){
+    activityState=msg.activity
+    updateScopeUi()
+  }
   if(msg.state==='releasing'){
     releasing=true
     $('status').textContent='Releasing…'
@@ -495,7 +620,8 @@ function applySessionState(msg){
   }
 }
 function connectLive(d,reattach=false){
-  liveReset=!reattach;signature='';releasing=false
+  if(!reattach){liveReset=true;signature=''}
+  releasing=false
   hideHandoff()
   const ws=socket=new WebSocket('ws://'+location.host+'/live')
   ws.onopen=()=>{
@@ -506,7 +632,11 @@ function connectLive(d,reattach=false){
     if(!reattach){
       syncLive()
       if(reactive(id)&&id!==typingRipple)post({type:'hit',slot:2})
-      if($('typing').checked)$('typing').onchange()
+      if(pendingAllApps){
+        activityState='starting'
+        post({type:'activity',enabled:true})
+        updateScopeUi()
+      }
       if($('persistTray').checked)$('persistTray').onchange()
     }
     syncAudioSubscription()
@@ -514,13 +644,15 @@ function connectLive(d,reattach=false){
   ws.onmessage=({data})=>{
     if(socket!==ws)return
     if(typeof data==='string'&&data.startsWith('frames:')){$('info').dataset.frames=data.slice(7);return}
-    if(data==='activity-ready'&&$('typing').checked){
-      $('activityState').textContent='On · Activity only (key-down). No key names or text. Ripples start in the middle.'
+    if(data==='activity-ready'){
+      activityState='on'
+      updateScopeUi()
       return
     }
     if(data==='activity-error'){
-      $('typing').checked=false
-      $('activityState').textContent='Keyboard activity unavailable. Lighting continues.'
+      activityState='error'
+      pendingAllApps=false
+      updateScopeUi()
       return
     }
     try{
@@ -548,9 +680,11 @@ function output(d,msg,alreadyStopped=false){
   releasing=false
   $('connect').disabled=false
   $('background').hidden=!d?.live
-  $('typing').checked=false
-  $('persistTray').checked=false
-  $('activityState').textContent=defaultStatus
+  if(!d?.reattach){
+    $('persistTray').checked=false
+    pendingAllApps=Boolean(d?.live&&d.allApps)
+    activityState=pendingAllApps?'starting':'off'
+  }
   delete $('info').dataset.frames
   verify.hidden=!d?.canCheckZones
   if(checking)checkZones(false)
@@ -566,36 +700,28 @@ function output(d,msg,alreadyStopped=false){
   $('layout').disabled=Boolean(d?.layout==='omen')
   $('status').textContent=d?'Stop streaming':'Connect keyboard'
   $('info').textContent=msg||(d?'Streaming to '+d.name:'Simulator only · Output stopped')
+  updateScopeUi()
 }
 async function scan(){
   $('scan').disabled=true;$('list').replaceChildren()
+  $('connectAllApps').checked=loadSavedAllApps()
   $('message').textContent='Scanning HP, Lenovo, ASUS, MSI, Acer, Alienware, Razer, ITE 8291, Dynamic Lighting, and OpenRGB…'
   try{
     const devices=await api('scan')
-    $('message').textContent=devices.length?'Choose a keyboard to start streaming.':'No compatible keyboard found. Ensure OpenRGB SDK is running or close conflicting vendor apps.'
+    $('message').textContent=devices.length?'Choose a keyboard to start streaming. Your current effect and colors will stay active.':'No compatible keyboard found. Ensure OpenRGB SDK is running or close conflicting vendor apps.'
     for(const d of devices){
       const b=document.createElement('button')
+      b.className='primary'
       const suffix=d.native?'':' ('+d.points.length+' LEDs)'
       b.textContent='Stream to '+d.name+suffix
-      b.onclick=()=>{output(d);$('devices').close();$('connect').blur();if(reactive(id)&&id!==typingRipple)hit()}
-      $('list').append(b)
-      if(d.live){
-        const quick=document.createElement('button')
-        quick.className='primary'
-        quick.textContent='Start typing ripple in all apps'
-        quick.onclick=()=>{
-          clearFilters()
-          select(typingRipple)
-          output(d)
-          $('typing').checked=true
-          $('typing').onchange()
-          $('devices').close()
-          $('connect').blur()
-        }
-        const note=document.createElement('small')
-        note.textContent='Uses keyboard activity only. No key names or text. Outside PrismFlow the wave starts in the middle.'
-        $('list').append(quick,note)
+      b.onclick=()=>{
+        const allApps=Boolean(d.live&&$('connectAllApps').checked)
+        output({...d,allApps})
+        $('devices').close()
+        $('connect').blur()
+        if(reactive(id)&&id!==typingRipple)hit()
       }
+      $('list').append(b)
     }
   }catch(e){$('message').textContent=e.message}
   finally{$('scan').disabled=false}
@@ -748,14 +874,17 @@ drawThumbs(.55,true)
 new ResizeObserver(()=>{nextDraw=0}).observe(sky)
 fetch('/health').then(r=>r.ok?r.json():null).then(h=>{
   if(h?.appMode){
-    $('activityState').textContent='Desktop app · Stops and releases keyboard on close unless tray persistence is enabled.'
+    appModeActive=true
+    updateScopeUi()
   }
   const s=h?.session
   if(s?.state==='streaming'&&s.device){
-    if(s.effect&&Number.isInteger(s.effect.effect))select(s.effect.effect)
+    if(s.effect&&Number.isInteger(s.effect.effect))restoreDaemonPreset(s.effect)
+    activityState=s.activity||'off'
+    pendingAllApps=activityState==='on'||activityState==='starting'
     output({...s.device,reattach:true},'Reconnected to '+s.device.name)
     $('persistTray').checked=Boolean(s.persistInTray)
-    $('typing').checked=s.activity==='on'||s.activity==='starting'
+    updateScopeUi()
   }
 }).catch(()=>{})
 tick(performance.now())
