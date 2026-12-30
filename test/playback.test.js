@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {renderer} from '../playback.js'
-import {effects,typingRipple} from '../public/engine.js'
+import {effects,typingRipple,tapShift,splitFlip,tapPalette} from '../public/engine.js'
 
 test('typing ripple waits, starts in the hit zone, spreads and fades',()=>{
   const p=renderer()
@@ -64,4 +64,33 @@ test('validate inputs and return to streaming after manual mode',()=>{
   assert.deepEqual(p.colors(800),manual)
   p.update(base,1000)
   assert.notDeepEqual(p.colors(1000),manual)
+})
+
+test('tap color shift and split flip persist state after hit decay and do not double-step on dedupe',()=>{
+  const p=renderer()
+  p.update({...base,effect:tapShift,colors:{a:'#ff1e3c',b:'#1e7bff'}},0)
+  assert.deepEqual(p.colors(0)[0],tapPalette[0])
+
+  // Helper pulse followed 20ms later by UI dedupe upgrade must advance hitCount only ONCE (color 1, not color 2!)
+  p.hit(2,100,{source:'helper'})
+  p.hit(0,120,{source:'ui',replaceRecentHelperMs:90})
+  p.colors(120) // first hardware frame latches the hit
+  assert.equal(p.snapshot(5000).hitCount,1)
+  // 5 seconds later (long after hit decayed from hits[]), keyboard still holds tapPalette[1]!
+  assert.deepEqual(p.colors(5000)[0],tapPalette[1])
+
+  // Next distinct press advances to color 2
+  p.hit(1,5500,{source:'ui'})
+  p.colors(5500)
+  assert.equal(p.snapshot(9000).hitCount,2)
+  assert.deepEqual(p.colors(9000)[0],tapPalette[2])
+
+  // Split flip swaps Red/Blue on every press and holds flipped state cleanly
+  p.update({...base,effect:splitFlip,colors:{a:'#ff1e3c',b:'#1e7bff'},reset:true},10000)
+  assert.deepEqual(p.colors(10000)[0],[255,30,60])
+  assert.deepEqual(p.colors(10000)[3],[30,123,255])
+  p.hit(2,10100,{source:'helper'})
+  p.colors(10100)
+  assert.deepEqual(p.colors(15000)[0],[30,123,255])
+  assert.deepEqual(p.colors(15000)[3],[255,30,60])
 })

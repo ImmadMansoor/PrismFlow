@@ -1,4 +1,4 @@
-import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple,overlayEffectIds,blendModes,audioModes,sampleCompositeOmen,sampleCompositePoints} from './engine.js'
+import {effects,field,zone,reactive,sequenceFrame,omenZone,omenPoints,omenSampler,typingRipple,tapShift,splitDuo,splitFlip,colorRipple,tapPalette,overlayEffectIds,blendModes,audioModes,sampleCompositeOmen,sampleCompositePoints} from './engine.js'
 import {video,videoColor,importVideo} from './video.js'
 const $=id=>document.getElementById(id)
 const keys=[],codes=new Map()
@@ -10,9 +10,10 @@ const rows=[
   'Ctrl:1.3 Win:1.3 Alt:1.3 Space:6.1 Alt Fn ← ↓ →'
 ]
 const special={Esc:'Escape',Caps:'CapsLock',Win:'MetaLeft',Ctrl:'ControlLeft',Del:'Delete','↑':'ArrowUp','↓':'ArrowDown','←':'ArrowLeft','→':'ArrowRight'}
-let t=0,last=0,painted=-100,sent=-100,hits=[],playing=true,id=0,palette,device,busy=false
+let t=0,last=0,painted=-100,sent=-100,hits=[],hitSeq=0,playing=true,id=0,palette,device,busy=false
 function hit(x=.5,y=.5,slot){
-  hits.push({x,y,t,slot})
+  hitSeq++
+  hits.push({x,y,t,slot,seq:hitSeq})
   hits=hits.slice(-24)
   if(!playing) play(true)
   if(device?.live&&id>=0&&!checking){
@@ -41,7 +42,7 @@ rows.forEach((row,j)=>{
   }
 })
 document.addEventListener('keydown',e=>{
-  if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||(id===5&&!$('overlayOn').checked)||id===-1)return
+  if(e.repeat||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]')||e.target.matches('input,select')||(e.target.matches('button')&&[' ','Enter'].includes(e.key))||((id===5||id===splitDuo)&&!$('overlayOn').checked)||id===-1)return
   const physical=e.code.replace(/^(Key|Digit)/,'').toLowerCase()
   const xy=/^Numpad/.test(e.code)?[.95,.5,3]:codes.get(e.code)||codes.get(physical)||codes.get(e.key===' '?'space':e.key.toLowerCase())
   if(xy){e.preventDefault();hit(...xy)}
@@ -140,7 +141,7 @@ function settings(){
   $('hexAu').textContent=$('audioColor').value.toUpperCase()
   $('audioBar').classList.toggle('inactive',!$('audioOn').checked)
   $('audioBar').hidden=id===-1
-  $('burst').disabled=(id===5&&!$('overlayOn').checked)||id===-1
+  $('burst').disabled=(id===5&&!$('overlayOn').checked)||(id===splitDuo&&!$('overlayOn').checked)||id===-1
   video.playbackRate=+$('speed').value/100
   const a=$('first').value,b=$('second').value
   $('hexA').textContent=a.toUpperCase()
@@ -174,7 +175,7 @@ function applyAudioControls(au,skipSub=false){
 function select(i,p,opts={}){
   liveReset=!opts.preserveLive
   if(checking)checkZones(false)
-  id=i;hits=[];t=opts.time??0
+  id=i;hits=[];hitSeq=Number.isInteger(opts.hitCount)&&opts.hitCount>=0?opts.hitCount:0;t=opts.time??0
   const [name,,a,b]=effects[i]||['Video loop',null,'#ffffff','#000000']
   $('title').textContent=name
   $('first').value=p?.a||a;$('second').value=p?.b||b
@@ -185,7 +186,14 @@ function select(i,p,opts={}){
   $('second').disabled=i===5
   $('swap').disabled=i===5
   $('save').disabled=i===-1
-  $('hint').textContent=i===-1?'Local video · Looping sampled colors':i===5&&!$('overlayOn').checked?'Static color · Adjust the first swatch or enable On typing':reactive(i)||$('overlayOn').checked?'Type or click a key to trigger the reactive crest':'Type or click a key to trigger a wave'
+  $('hint').textContent=i===-1?'Local video · Looping sampled colors'
+    :i===5&&!$('overlayOn').checked?'Static color · Adjust the first swatch or enable On typing'
+    :i===splitDuo?'Half & half split · Pick any two colors or click Swap'
+    :i===splitFlip?'Half & half split · Type or click a key to flip the colors'
+    :i===tapShift?'Type or click a key to shift the keyboard to a new color'
+    :i===colorRipple?'Every keypress fires a ripple in a new color'
+    :reactive(i)||$('overlayOn').checked?'Type or click a key to trigger the reactive crest'
+    :'Type or click a key to trigger a wave'
   Array.from($('effects').children).forEach((b,j)=>{
     b.classList.toggle('active',i===j)
     b.setAttribute('aria-pressed',String(i===j))
@@ -194,7 +202,7 @@ function select(i,p,opts={}){
   if(p&&!opts.skipScroll){clearFilters();$("effects").children[i].scrollIntoView({block:"nearest"})}
   settings()
   if(i===typingRipple)$('hint').textContent='Type to light a zone. Stop typing and it fades.'
-  else if(!opts.silent&&(reactive(i)||$('overlayOn').checked))hit()
+  else if(!opts.silent&&i!==tapShift&&i!==splitFlip&&i!==colorRipple&&(reactive(i)||$('overlayOn').checked))hit()
   if(i===-1)video.currentTime=0
   play(opts.playing!==false)
 }
@@ -213,7 +221,7 @@ effects.forEach(([name,,a,b],i)=>{
   canvas.setAttribute('aria-hidden','true')
   thumbnails.push({canvas,ctx:canvas.getContext('2d'),colors:chroma.scale(['#0a0b18',b,a]).colors(64)})
   btn.append(canvas,document.createTextNode(name))
-  if(i===typingRipple)btn.style.order='-1'
+  if(i===typingRipple||i===tapShift||i===splitDuo||i===splitFlip||i===colorRipple)btn.style.order='-1'
   btn.onclick=()=>{select(i);btn.blur()}
   $('effects').append(btn)
   observe.observe(canvas)
@@ -450,6 +458,7 @@ function restoreDaemonPreset(eff){
     silent:true,
     skipScroll:true,
     skipAudioSub:true,
+    hitCount:eff.hitCount,
     playing:eff.playing!==false,
     time:Number.isFinite(eff.time)?eff.time:0
   })
@@ -503,6 +512,7 @@ function syncLive(manual){
     reset:liveReset,
     brightness:scale,
     colors:{a:$('first').value,b:$('second').value},
+    hitCount:hitSeq,
     order:device?.canCalibrate?order:[0,1,2],
     overlay:ov,
     audio:au,
@@ -631,7 +641,7 @@ function connectLive(d,reattach=false){
     focusLive()
     if(!reattach){
       syncLive()
-      if(reactive(id)&&id!==typingRipple)post({type:'hit',slot:2})
+      if(reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))post({type:'hit',slot:2})
       if(pendingAllApps){
         activityState='starting'
         post({type:'activity',enabled:true})
@@ -719,7 +729,7 @@ async function scan(){
         output({...d,allApps})
         $('devices').close()
         $('connect').blur()
-        if(reactive(id)&&id!==typingRipple)hit()
+        if(reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))hit()
       }
       $('list').append(b)
     }
@@ -790,9 +800,34 @@ function drawThumbs(clock,initial=false){
     if(!initial&&!visible.has(canvas))return
     const time=reactive(i) ? .09+(clock*.49)% .73 : clock
     const sequence=sequenceFrame(i,time,0)
-    const hits=reactive(i)?[{x:.5,y:.5,t:0}]:[]
+    const hits=reactive(i)?[{x:.5,y:.5,t:0,seq:1+Math.floor(clock*1.4)}]:[]
     ctx.fillStyle='#090a14'
     ctx.fillRect(0,0,120,80)
+    if(i===splitDuo||i===splitFlip){
+      const flip=i===splitFlip&&(Math.floor(clock*1.2)&1)===1
+      const [,,a,b]=effects[i]
+      for(let y=0;y<10;y++)for(let x=0;x<15;x++){
+        const left=(x<7)!==flip
+        ctx.fillStyle=left?a:b
+        ctx.fillRect(x*8+1,y*8+1,6,6)
+      }
+      return
+    }
+    if(i===tapShift){
+      const col=tapPalette[Math.floor(clock*1.3)%tapPalette.length]
+      ctx.fillStyle='rgb('+col.join(',')+')'
+      for(let y=0;y<10;y++)for(let x=0;x<15;x++)ctx.fillRect(x*8+1,y*8+1,6,6)
+      return
+    }
+    if(i===colorRipple){
+      const col=tapPalette[Math.floor(clock*1.4)%tapPalette.length]
+      for(let y=0;y<10;y++)for(let x=0;x<15;x++){
+        const v=field(i,(x+.5)/15,(y+.5)/10,time,hits,null)
+        ctx.fillStyle='rgb('+col.map(c=>Math.round(9+(c-9)*v)).join(',')+')'
+        ctx.fillRect(x*8+1,y*8+1,6,6)
+      }
+      return
+    }
     for(let y=0;y<10;y++)for(let x=0;x<15;x++){
       const v=field(i,(x+.5)/15,(y+.5)/10,time,hits,sequence)
       ctx.fillStyle=colors[Math.round(v*63)]
@@ -822,13 +857,14 @@ function tick(now){
   const au=currentAudio()
   const auState=liveAudioState(now)
   const rawPalette=palette.map(rgb=>rgb.map(Math.round))
+  const activeColors={a:$('first').value,b:$('second').value}
   const hpColors=checking?reference:hp?(id===-1
     ?omenPoints.map(([x,y])=>videoColor(x,y,.085).map(c=>Math.round(c*lum)))
-    :sampleCompositeOmen({effect:id,palette:rawPalette,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},t,hits,auState)):null
+    :sampleCompositeOmen({effect:id,palette:rawPalette,colors:activeColors,hitCount:hitSeq,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},t,hits,auState)):null
   let keyRgb=null
   if(!hp&&id>=0){
     keyRgb=sampleCompositePoints(
-      {effect:id,palette:rawPalette,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},
+      {effect:id,palette:rawPalette,colors:activeColors,hitCount:hitSeq,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},
       keys.map(k=>[k.x,k.y]),n,t,hits,auState
     )
   }
@@ -863,7 +899,7 @@ function tick(now){
     }else{
       colors=id===-1
         ?device.points.map(([x,y])=>videoColor(count<=8?zone(x,count):x,count<=8?.5:y,count<=8?1/count:1/15).map(c=>Math.round(c*lum)))
-        :sampleCompositePoints({effect:id,palette:rawPalette,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits,auState)
+        :sampleCompositePoints({effect:id,palette:rawPalette,colors:activeColors,hitCount:hitSeq,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},device.points,count<=8?count:0,t,hits,auState)
     }
     if(device.live){syncLive(colors);busy=false}
     else api('frame',{id:device.id,colors}).catch(e=>output(null,e.message)).finally(()=>busy=false)

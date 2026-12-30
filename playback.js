@@ -24,7 +24,7 @@ function validHex(value){
 export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
   const useOmenLayout=layout==='omen'||(layout===undefined&&native)
   const count=Number.isInteger(zoneCount)?zoneCount:(points.length<=8?points.length:0)
-  let cfg,origin,manual,hits=[],audioState=null
+  let cfg,origin,manual,hits=[],hitSeq=0,audioState=null
   const clock=now=>cfg.time+(cfg.playing?(now-origin)*cfg.speed/1000:0)
   function update(c,now){
     if(!Number.isInteger(c.effect)||!effects[c.effect]||
@@ -40,7 +40,12 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     const colors=c.colors&&validHex(c.colors.a)&&validHex(c.colors.b)
       ?{a:c.colors.a.toLowerCase(),b:c.colors.b.toLowerCase()}
       :null
-    if(!cfg||cfg.effect!==c.effect||c.reset)hits=[]
+    if(!cfg||cfg.effect!==c.effect||c.reset){
+      hits=[]
+      hitSeq=Number.isInteger(c.hitCount)&&c.hitCount>=0?c.hitCount:0
+    }else if(Number.isInteger(c.hitCount)&&c.hitCount>hitSeq){
+      hitSeq=c.hitCount
+    }
     cfg={...c,brightness,order,overlay,audio,colors}
     origin=now
     manual=null
@@ -50,19 +55,24 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
   }
   function hit(slotOrPoint,now,opts={}){
     if(!cfg||manual||!cfg.playing)return
+    const replaceMs=opts.replaceRecentHelperMs||0
+    const prev=hits[hits.length-1]
+    const upgrading=replaceMs>0&&prev?.source==='helper'&&now-prev.wallTime<=replaceMs
+    const seq=upgrading?(prev.seq||hitSeq):(++hitSeq)
     let entry
     if(typeof slotOrPoint==='number'){
       if(!Number.isInteger(slotOrPoint)||slotOrPoint<0||slotOrPoint>3)return
       const [x,y]=omenPoints[slotOrPoint]
-      entry={slot:slotOrPoint,x,y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now}
+      entry={slot:slotOrPoint,x,y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now,seq}
     }else if(slotOrPoint&&Number.isFinite(slotOrPoint.x)&&Number.isFinite(slotOrPoint.y)){
       const slot=Number.isInteger(slotOrPoint.slot)&&slotOrPoint.slot>=0&&slotOrPoint.slot<=3
         ?slotOrPoint.slot:2
-      entry={slot,x:slotOrPoint.x,y:slotOrPoint.y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now}
-    }else return
-    const replaceMs=opts.replaceRecentHelperMs||0
-    const prev=hits[hits.length-1]
-    if(replaceMs>0&&prev?.source==='helper'&&now-prev.wallTime<=replaceMs){
+      entry={slot,x:slotOrPoint.x,y:slotOrPoint.y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now,seq}
+    }else{
+      if(!upgrading)hitSeq--
+      return
+    }
+    if(upgrading){
       hits[hits.length-1]=entry
       return
     }
@@ -93,10 +103,11 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
       beatAge:audioState.beatAt>=0?(now-audioState.beatAt)/1000:99,
       beatPulse:audioState.beatAt>=0?Math.max(0,Math.exp(-(now-audioState.beatAt)/240)):0
     }:null
+    const renderCfg={...cfg,hitCount:hitSeq}
     if(useOmenLayout){
-      return sampleCompositeOmen(cfg,t,hits,liveAudio)
+      return sampleCompositeOmen(renderCfg,t,hits,liveAudio)
     }
-    return sampleCompositePoints(cfg,points,count,t,hits,liveAudio)
+    return sampleCompositePoints(renderCfg,points,count,t,hits,liveAudio)
   }
   function snapshot(now){
     if(!cfg)return null
@@ -107,6 +118,7 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
       playing:cfg.playing,
       brightness:cfg.brightness,
       colors:cfg.colors||null,
+      hitCount:hitSeq,
       overlay:cfg.overlay,
       audio:cfg.audio
     }

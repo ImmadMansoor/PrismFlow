@@ -9,7 +9,7 @@
 <div class="actions"><button id="load" aria-label="Open preset" title="Open preset"><i data-lucide="folder-open"></i><span>Open preset</span></button><input hidden type="file" id="preset" accept=".json"><button id="save" aria-label="Save preset" title="Save preset"><i data-lucide="download"></i><span>Save preset</span></button>
 <button id="connect" class="primary"><i data-lucide="plug"></i><span id="status">Connect keyboard</span></button></div></header>
 <main>
-<aside><h2>Effects <small>21</small></h2>
+<aside><h2>Effects <small>25</small></h2>
 <div class="filters"><label class="search"><i data-lucide="search"></i><input type="search" placeholder="Search effects" aria-label="Search effects" id="search"></label>
 <select id="group" aria-label="Filter effects"><option value="all">All effects</option><option value="reactive">Reactive</option><option value="sequence">Sequences</option><option value="ambient">Ambient</option></select></div>
 <div id="effects"></div><div id="empty" hidden>No matches. <button id="clearSearch">Clear filters</button></div>
@@ -32,7 +32,7 @@
 <div class="overlay-slider"><label for="overlayStrength">Strength <output id="overlayLevel">85%</output></label><input type="range" id="overlayStrength" min="0" max="100" value="85"></div>
 <details class="mixer" id="mixer"><summary>Mixer</summary>
 <div class="mixer-grid">
-<label>Effect <select id="overlayEffect"><option value="20">Typing ripple</option><option value="6">Outward ripple</option><option value="7">Inward ripple</option><option value="8">Echo rings</option><option value="12">Afterglow</option><option value="9">Slash</option></select></label>
+<label>Effect <select id="overlayEffect"><option value="20">Typing ripple</option><option value="24">Color-cycle ripple</option><option value="6">Outward ripple</option><option value="7">Inward ripple</option><option value="8">Echo rings</option><option value="12">Afterglow</option><option value="9">Slash</option></select></label>
 <label>Blend <select id="overlayBlend"><option value="screen">Screen (bounded)</option><option value="add">Soft add</option><option value="max">Max</option><option value="alpha">Alpha</option></select></label>
 <div class="overlay-slider"><label for="overlayDecay">Decay <output id="overlayDecayVal">1.00×</output></label><input type="range" id="overlayDecay" min="50" max="200" step="5" value="100"></div>
 </div></details>

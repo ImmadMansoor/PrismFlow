@@ -21,13 +21,32 @@ export const effects=[
   ['Silk wave','wind','#ffc4f4','#8e3fff','wave'],
   ['Flag wave','flag','#ffcf86','#df3268','flag-wave'],
   ['Scanner','scan-line','#91ff89','#00b491','chase'],
-  ['Typing ripple','radio','#38f5ff','#6041ff']
+  ['Typing ripple','radio','#38f5ff','#6041ff'],
+  ['Tap color shift','palette','#ff2a6d','#05d9e8'],
+  ['Split duo','columns-2','#ff1e3c','#1e7bff'],
+  ['Split flip','repeat','#ff1e3c','#1e7bff'],
+  ['Color-cycle ripple','sparkles','#ff2a6d','#00f5d4']
 ]
 export const typingRipple=20
-export const reactive=id=>id===1||(id>=6&&id<=13)||id===typingRipple
-export const overlayEffectIds=[typingRipple,6,7,8,12,9]
+export const tapShift=21
+export const splitDuo=22
+export const splitFlip=23
+export const colorRipple=24
+export const reactive=id=>id===1||(id>=6&&id<=13)||id===typingRipple||id===tapShift||id===splitFlip||id===colorRipple
+export const overlayEffectIds=[typingRipple,colorRipple,6,7,8,12,9]
 export const blendModes=['screen','add','max','alpha']
 export const audioModes=['beat-pulse','spectrum','bass-wave','color-drop']
+
+export const tapPalette=[
+  [255,30,60],   // crimson red
+  [30,123,255],  // electric blue
+  [0,242,255],   // hyper cyan
+  [176,66,255],  // neon violet
+  [36,255,148],  // emerald mint
+  [255,196,24],  // solar gold
+  [255,48,208],  // hot magenta
+  [255,102,24]   // blazing orange
+]
 
 const dropPalette=[
   [255,28,78],   // crimson bass drop
@@ -62,11 +81,27 @@ export function omenZone(label,x){
   return x<.348?1:x<.79?2:3
 }
 export function omenSampler(id,t,hits,decay=1){
-  if(id===typingRipple){
+  if(id===typingRipple||id===colorRipple){
     // Gaming inset → surround → center → right. From center, spread
     // toward both sides and finish with the inset.
     return omenPoints.map((_,slot)=>typingWave(t,hits,h=>
       Math.abs(slot-(h.slot??omenZone('',h.x)))*.255,decay))
+  }
+  if(id===splitDuo||id===splitFlip){
+    const flipped=id===splitFlip&&((hits.at(-1)?.seq??hits.length)&1)===1
+    return omenVisualX.map(x=>{
+      const right=x>=0.5
+      return (right!==flipped)?0.38:0.83
+    })
+  }
+  if(id===tapShift){
+    const last=hits[hits.length-1]
+    const age=last?Math.max(0,t-last.t):9
+    const flash=age<0.4?Math.exp(-age*6)*0.22:0
+    return omenPoints.map((_,slot)=>{
+      const dist=last?Math.abs(slot-(last.slot??omenZone('',last.x))):0
+      return clamp(0.75+flash*Math.max(0,1-dist*0.28))
+    })
   }
   const projected=hits.map(h=>{
     const [x,y]=omenPoints[h.slot??omenZone('',h.x)]
@@ -104,7 +139,22 @@ export function zone(x,count){
   return (Math.min(count-1,Math.floor(x*count))+.5)/count
 }
 export function field(id,x,y,t,hits,sequence,decay=1){
-  if(id===typingRipple)return typingWave(t,hits,h=>Math.hypot(x-h.x,.39*(y-h.y))*1.12,decay)
+  if(id===typingRipple||id===colorRipple)return typingWave(t,hits,h=>Math.hypot(x-h.x,.39*(y-h.y))*1.12,decay)
+  if(id===splitDuo)return x<0.48?0.83:x>0.52?0.38:0.605
+  if(id===splitFlip){
+    const last=hits[hits.length-1]
+    const flipped=((last?.seq??hits.length)&1)===1
+    const base=(x<0.5)!==flipped?0.83:0.38
+    const age=last?t-last.t:9
+    const flash=age>=0&&age<0.4?Math.exp(-age*7)*0.17:0
+    return clamp(base+flash)
+  }
+  if(id===tapShift){
+    const last=hits[hits.length-1]
+    const age=last?t-last.t:9
+    const flash=age>=0&&age<0.45?Math.exp(-age*6)*0.24:0
+    return clamp(0.75+flash)
+  }
   const tau=Math.PI*2
   let phase=x*1.1+y*.14-t*.34
   let intensity=.16+.84*(.5+.5*Math.cos(tau*phase))**2
@@ -277,48 +327,157 @@ function sampleAudioPixel(au,audioState,x,y,perKey){
 // Left-to-right visual X for the 4 OMEN slots: [gaming-inset, left-surround, middle, right].
 const omenVisualX=[0.28,0.08,0.58,0.88]
 
-export function sampleCompositeOmen({effect,palette,overlay,audio,brightness=1,order=[0,1,2]},t,hits,audioState=null){
+function hexToRgb(hex){
+  if(typeof hex!=='string'||!/^#[0-9a-f]{6}$/i.test(hex))return null
+  return [
+    parseInt(hex.slice(1,3),16),
+    parseInt(hex.slice(3,5),16),
+    parseInt(hex.slice(5,7),16)
+  ]
+}
+
+function resolvePair(colors,palette){
+  const a=hexToRgb(colors?.a)||palette?.[212]||[255,30,60]
+  const b=hexToRgb(colors?.b)||palette?.[97]||[30,123,255]
+  return [a,b]
+}
+
+function sampleSplitRgb(x,a,b,flipped,flash=0){
+  const left=flipped?b:a
+  const right=flipped?a:b
+  let rgb=x<0.48?left:x>0.52?right:mixLinearRgb(left,right,0.5,'alpha')
+  if(flash>0.005)rgb=mixLinearRgb(rgb,[255,255,255],clamp(flash*0.42),'screen')
+  return rgb
+}
+
+function sampleTapShiftRgb(hitCount,t,hits,distFn){
+  const n=tapPalette.length
+  const idx=((hitCount%n)+n)%n
+  const cur=tapPalette[idx]
+  const last=hits[hits.length-1]
+  if(!last)return cur
+  const age=t-last.t
+  if(age<0)return cur
+  let rgb=cur
+  if(hitCount>0&&age<0.14){
+    const prev=tapPalette[(idx-1+n)%n]
+    rgb=mixLinearRgb(prev,cur,clamp(age/0.14),'alpha')
+  }
+  if(age<0.42){
+    const dist=distFn(last)
+    const pulse=Math.exp(-age*6.5)*Math.max(0,1-dist*0.55)
+    if(pulse>0.01)rgb=mixLinearRgb(rgb,[255,255,255],pulse*0.45,'screen')
+  }
+  return rgb
+}
+
+function sampleColorRippleRgb(t,hits,travelFn,decay=1){
+  let rgb=[3,4,17]
+  let peakAmt=0
+  const start=Math.max(0,hits.length-6)
+  for(let i=start;i<hits.length;i++){
+    const h=hits[i]
+    const age=(t-h.t)*decay
+    const offset=age-travelFn(h)
+    if(age<0||offset<-0.09||offset>0.62)continue
+    const peak=offset<0?1+offset/0.09:Math.exp(-Math.max(0,offset-0.14)*6)
+    const weight=clamp(peak*(0.78**(hits.length-1-i)))
+    if(weight<=0.01)continue
+    const seq=Number.isInteger(h.seq)&&h.seq>0?h.seq:(i+1)
+    const col=tapPalette[(seq-1)%tapPalette.length]
+    rgb=mixLinearRgb(rgb,col,weight,'screen')
+    peakAmt=Math.max(peakAmt,weight)
+  }
+  return {rgb,amount:peakAmt}
+}
+
+export function sampleCompositeOmen({effect,palette,colors=null,hitCount,overlay,audio,brightness=1,order=[0,1,2]},t,hits,audioState=null){
   const ov=normalizeOverlay(overlay)
   const au=normalizeAudio(audio)
-  const baseVals=omenSampler(effect,t,ov?[]:hits)
-  const overVals=ov?omenSampler(ov.effect,t,hits,ov.decay):null
-  return baseVals.map((v,slot)=>{
-    let rgb=palette[Math.round(clamp(v)*255)]
+  const baseHits=ov?[]:hits
+  const effectiveCount=Number.isInteger(hitCount)?hitCount:(hits.at(-1)?.seq??hits.length)
+  const [colA,colB]=resolvePair(colors,palette)
+  const baseVals=(effect===tapShift||effect===splitDuo||effect===splitFlip||effect===colorRipple)
+    ?null
+    :omenSampler(effect,t,baseHits)
+  const overVals=ov&&ov.effect!==colorRipple?omenSampler(ov.effect,t,hits,ov.decay):null
+  return omenPoints.map((_,slot)=>{
+    let rgb
+    if(effect===splitDuo){
+      rgb=sampleSplitRgb(omenVisualX[slot],colA,colB,false,0)
+    }else if(effect===splitFlip){
+      const last=baseHits[baseHits.length-1]
+      const age=last?t-last.t:9
+      const flash=age>=0&&age<0.35?Math.exp(-age*8):0
+      rgb=sampleSplitRgb(omenVisualX[slot],colA,colB,(effectiveCount&1)===1,flash)
+    }else if(effect===tapShift){
+      rgb=sampleTapShiftRgb(effectiveCount,t,baseHits,h=>Math.abs(slot-(h.slot??omenZone('',h.x)))*0.42)
+    }else if(effect===colorRipple){
+      rgb=sampleColorRippleRgb(t,baseHits,h=>Math.abs(slot-(h.slot??omenZone('',h.x)))*0.255,1).rgb
+    }else{
+      rgb=palette[Math.round(clamp(baseVals[slot])*255)]
+    }
     if(au&&audioState){
       const hit=sampleAudioPixel(au,audioState,omenVisualX[slot],0.5,false)
       if(hit&&hit.amount>0.001)rgb=mixLinearRgb(rgb,hit.color,hit.amount,au.blend)
     }
     if(ov){
-      const floor=ov.effect===typingRipple?0.015:0.05
-      const raw=Math.max(0,(overVals[slot]-floor)/(1-floor))
-      const amt=clamp(raw*ov.strength)
-      rgb=mixLinearRgb(rgb,ov.color,amt,ov.blend)
+      if(ov.effect===colorRipple){
+        const cr=sampleColorRippleRgb(t,hits,h=>Math.abs(slot-(h.slot??omenZone('',h.x)))*0.255,ov.decay)
+        if(cr.amount>0.005)rgb=mixLinearRgb(rgb,cr.rgb,clamp(cr.amount*ov.strength),ov.blend)
+      }else{
+        const floor=ov.effect===typingRipple?0.015:0.05
+        const raw=Math.max(0,(overVals[slot]-floor)/(1-floor))
+        const amt=clamp(raw*ov.strength)
+        rgb=mixLinearRgb(rgb,ov.color,amt,ov.blend)
+      }
     }
     return applyOutputStage(rgb,brightness,order)
   })
 }
 
-export function sampleCompositePoints({effect,palette,overlay,audio,brightness=1,order=[0,1,2]},points,count,t,hits,audioState=null){
+export function sampleCompositePoints({effect,palette,colors=null,hitCount,overlay,audio,brightness=1,order=[0,1,2]},points,count,t,hits,audioState=null){
   const ov=normalizeOverlay(overlay)
   const au=normalizeAudio(audio)
   const baseSeq=sequenceFrame(effect,t,count)
-  const baseHits=ov?[]:(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits)
-  const overHits=ov?(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t})):hits):null
+  const baseHits=ov?[]:(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t,seq:h.seq})):hits)
+  const overHits=ov?(count?hits.map(h=>({x:zone(h.x,count),y:.5,t:h.t,seq:h.seq})):hits):null
+  const effectiveCount=Number.isInteger(hitCount)?hitCount:(hits.at(-1)?.seq??hits.length)
+  const [colA,colB]=resolvePair(colors,palette)
   const floor=ov?(ov.effect===typingRipple?0.015:0.05):0
   const perKey=!count
   return points.map(([px,py])=>{
     const sx=count?zone(px,count):px
     const sy=count?.5:py
-    const bv=field(effect,sx,sy,t,baseHits,baseSeq)
-    let rgb=palette[Math.round(clamp(bv)*255)]
+    let rgb
+    if(effect===splitDuo){
+      rgb=sampleSplitRgb(sx,colA,colB,false,0)
+    }else if(effect===splitFlip){
+      const last=baseHits[baseHits.length-1]
+      const age=last?t-last.t:9
+      const flash=age>=0&&age<0.35?Math.exp(-age*8):0
+      rgb=sampleSplitRgb(sx,colA,colB,(effectiveCount&1)===1,flash)
+    }else if(effect===tapShift){
+      rgb=sampleTapShiftRgb(effectiveCount,t,baseHits,h=>Math.hypot(sx-h.x,(sy-h.y)*0.39)*1.4)
+    }else if(effect===colorRipple){
+      rgb=sampleColorRippleRgb(t,baseHits,h=>Math.hypot(sx-h.x,(sy-h.y)*0.39)*1.12,1).rgb
+    }else{
+      const bv=field(effect,sx,sy,t,baseHits,baseSeq)
+      rgb=palette[Math.round(clamp(bv)*255)]
+    }
     if(au&&audioState){
       const hit=sampleAudioPixel(au,audioState,sx,sy,perKey)
       if(hit&&hit.amount>0.001)rgb=mixLinearRgb(rgb,hit.color,hit.amount,au.blend)
     }
     if(ov){
-      const oval=field(ov.effect,sx,sy,t,overHits,null,ov.decay)
-      const amt=clamp(Math.max(0,(oval-floor)/(1-floor))*ov.strength)
-      rgb=mixLinearRgb(rgb,ov.color,amt,ov.blend)
+      if(ov.effect===colorRipple){
+        const cr=sampleColorRippleRgb(t,overHits,h=>Math.hypot(sx-h.x,(sy-h.y)*0.39)*1.12,ov.decay)
+        if(cr.amount>0.005)rgb=mixLinearRgb(rgb,cr.rgb,clamp(cr.amount*ov.strength),ov.blend)
+      }else{
+        const oval=field(ov.effect,sx,sy,t,overHits,null,ov.decay)
+        const amt=clamp(Math.max(0,(oval-floor)/(1-floor))*ov.strength)
+        rgb=mixLinearRgb(rgb,ov.color,amt,ov.blend)
+      }
     }
     return applyOutputStage(rgb,brightness,order)
   })
