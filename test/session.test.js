@@ -447,3 +447,110 @@ test('playback owns hitCount across pause-resume, settings updates, manual resum
   await mgr.stop({reason:'cleanup'})
   ws.close()
 })
+
+test('preview sockets never receive typing status/sync/activity and rejected hits still ack cleanly',async()=>{
+  const {omen}=mockOmenDevice()
+  const dev=omen.scan()
+  const worker=mockWorker()
+  let pulseFn=null
+  const mgr=createSessionManager({
+    omen,
+    spawnWorker:()=>worker,
+    startActivity:(pulse,ready)=>{pulseFn=pulse;setImmediate(ready);return ()=>{pulseFn=null}}
+  })
+  const pal=Array.from({length:256},(_,n)=>[n,n,n])
+  const splitBase={
+    type:'effect',effect:splitFlip,speed:1,time:0,playing:true,reset:true,brightness:1,
+    colors:{a:'#ff1e3c',b:'#1e7bff'},hitCount:0,order:[0,1,2],overlay:null,audio:null,palette:pal
+  }
+
+  // Two controlling Studios + one preview-only socket (retained from connection onward!)
+  const studio1=mockWs()
+  const studio2=mockWs()
+  const preview=mockWs()
+  mgr.attachClient(studio1)
+  studio1.emit('message',JSON.stringify({id:dev.id,name:dev.name}))
+  studio1.emit('message',JSON.stringify(splitBase))
+  mgr.attachClient(studio2)
+  studio2.emit('message',JSON.stringify({type:'attach'}))
+
+  // Connect preview AFTER session started, test explicit preview attach + audio-sub
+  mgr.attachClient(preview)
+  preview.emit('message',JSON.stringify({type:'attach',role:'preview'}))
+  preview.emit('message',JSON.stringify({type:'audio-sub',enabled:false}))
+
+  // Enable activity -> helper startup, one helper pulse while unfocused, then disable activity
+  studio1.emit('message',JSON.stringify({type:'activity',enabled:true}))
+  await new Promise(r=>setTimeout(r,20))
+  studio1.sent.length=0
+  studio2.sent.length=0
+
+  pulseFn()
+  const s1Sync=studio1.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='sync')
+  const s2Sync=studio2.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='sync')
+  assert.deepEqual(s1Sync,[{type:'sync',effect:splitFlip,hitCount:1}])
+  assert.deepEqual(s2Sync,[{type:'sync',effect:splitFlip,hitCount:1}])
+
+  // Foreground hit from studio1 -> sender gets 1 hit-ack, peer studio2 gets 1 sync, preview gets NONE
+  await new Promise(r=>setTimeout(r,110))
+  studio1.sent.length=0
+  studio2.sent.length=0
+  studio1.emit('message',JSON.stringify({type:'hit',slot:0,x:0.19,y:0.4}))
+  const s1Acks=studio1.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='hit-ack')
+  const s1OwnSync=studio1.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='sync')
+  const s2PeerSync=studio2.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='sync')
+  assert.deepEqual(s1Acks,[{type:'hit-ack',effect:splitFlip,hitCount:2}])
+  assert.equal(s1OwnSync.length,0)
+  assert.deepEqual(s2PeerSync,[{type:'sync',effect:splitFlip,hitCount:2}])
+
+  // Helper pulse while in manual mode or paused is rejected -> ZERO spurious syncs
+  studio1.emit('message',JSON.stringify({type:'manual',colors:[[200,0,0],[0,200,0],[0,0,200],[150,150,150]]}))
+  await new Promise(r=>setTimeout(r,110))
+  studio1.sent.length=0
+  studio2.sent.length=0
+  pulseFn()
+  assert.equal(studio1.sent.filter(s=>s.includes('"sync"')).length,0)
+  assert.equal(studio2.sent.filter(s=>s.includes('"sync"')).length,0)
+  assert.equal(mgr.status().effect.hitCount,2)
+
+  // Rejected foreground hit (in manual mode) still replies with authoritative hit-ack (no peer sync),
+  // followed by resume + accepted hit advancing once (2 -> 3)
+  studio1.emit('message',JSON.stringify({type:'hit',slot:0,x:0.19,y:0.4}))
+  const rejectedAcks=studio1.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='hit-ack')
+  assert.deepEqual(rejectedAcks,[{type:'hit-ack',effect:splitFlip,hitCount:2}])
+  assert.equal(studio2.sent.filter(s=>s.includes('"sync"')).length,0)
+
+  // Also verify invalid foreground hit payload does not increment sequence and still acks cleanly
+  studio1.emit('message',JSON.stringify({...splitBase,reset:false}))
+  studio1.sent.length=0
+  studio2.sent.length=0
+  studio1.emit('message',JSON.stringify({type:'hit',slot:99}))
+  const invalidAcks=studio1.sent.map(s=>{try{return JSON.parse(s)}catch{return s}}).filter(m=>m?.type==='hit-ack')
+  assert.deepEqual(invalidAcks,[{type:'hit-ack',effect:splitFlip,hitCount:2}])
+  assert.equal(studio2.sent.filter(s=>s.includes('"sync"')).length,0)
+
+  // Next valid press advances cleanly to 3
+  studio1.sent.length=0
+  studio2.sent.length=0
+  studio1.emit('message',JSON.stringify({type:'hit',slot:1,x:0.1,y:0.76}))
+  assert.equal(mgr.status().effect.hitCount,3)
+  assert.deepEqual(studio1.sent.map(s=>JSON.parse(s)).filter(m=>m.type==='hit-ack'),[{type:'hit-ack',effect:splitFlip,hitCount:3}])
+  assert.deepEqual(studio2.sent.map(s=>JSON.parse(s)).filter(m=>m.type==='sync'),[{type:'sync',effect:splitFlip,hitCount:3}])
+
+  // Turn activity off and shut down -> preview socket must NEVER have received status, sync, activity, or hitCount!
+  studio1.emit('message',JSON.stringify({type:'activity',enabled:false}))
+  await mgr.stop({reason:'cleanup'})
+
+  for(const raw of preview.sent){
+    assert.ok(!String(raw).includes('activity-ready'),'preview must not receive activity-ready')
+    assert.ok(!String(raw).includes('activity-error'),'preview must not receive activity-error')
+    assert.ok(!String(raw).includes('hitCount'),'preview must not receive hitCount')
+    const parsed=JSON.parse(raw)
+    assert.equal(parsed.type,'audio-status','preview may only receive audio-status/audio, got '+parsed.type)
+    assert.equal('activity' in parsed,false,'preview must not receive activity field')
+  }
+
+  studio1.close()
+  studio2.close()
+  preview.close()
+})

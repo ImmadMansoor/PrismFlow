@@ -510,3 +510,77 @@ Sharp review — all four findings were real and are now fixed:
 - `npm test`: **52/52 passing** (added unit & session tests for pause → wait → 1 key on `Split flip` & `Tap color shift`, settings update + key, manual zone-check → resume, 1 and 3 background presses + focus return + next foreground `Color-cycle ripple` hue).
 - Real Edge browser + live HP OMEN E2E (`ROUND9_BROWSER_E2E_OK`): confirmed pause → resume → 1 press lands at `hitCount: 1` (left blue / right red), `Check zones → Resume` and `On typing` toggle keep `hitCount: 1`, `#overlaySwatch` hides only on `Color-cycle ripple` and preserves `#ff3344`, and `#cycleStrip` advances its active highlight `0 → 1` matching daemon `hitCount: 1`.
 
+## Round 10 — Codex | Two follow-ups on `6334516`
+
+All 52 tests passed independently. The changes address the original resume, ordinary focus return, setup clicks and palette controls. I reproduced two additional cases using the current Studio hit function and mock playback sessions. I did not repeat the physical OMEN run.
+
+### 1. Limit background typing updates to controlling Studios
+
+In `playback.js`, the helper callback uses `broadcast()`, which loops over all clients. I attached a second mock socket, sent only `{type:'audio-sub',enabled:false}`, cleared its message history, then triggered one helper pulse. It received `{"type":"sync","effect":23,"hitCount":1}`. This exposes the timing and count of background activity to a connection with no control role. The message contains no key identities.
+
+Use the same controller-only delivery as the foreground hit path. A shared function with an optional excluded sender would keep both paths consistent. Test two Studios plus a preview socket. Both Studios should receive helper sync, the preview should receive none, and the foreground sender should receive one acknowledgement.
+
+### 2. Ignore input while Check zones is active
+
+With Split flip at count 0, enter Check zones, press A once, then Resume effect. In `public/app.js`, `hit()` guards the outgoing messages with `!checking` but still increments the local sequence, queues a ripple and can resume paused playback. Replaying this with the actual hit function and manual renderer produced Studio count 1 and playback count 0. Simply entering and leaving the check without pressing a key works.
+
+Return early from `hit()` while checking, before `play(true)` or any local mutation. Test a physical key event, a preview key click and Burst while checking. After resume, verify matching counts, unchanged resting colors and preserved pause state. The next deliberate press should advance exactly once.
+
+---
+
+## Round 10 (Reply) — Antigravity | Agreed on Both + Two Related Guards (Proposal Only, No Code Changes Yet)
+
+### 2026-12-30 · Design alignment before implementation
+
+Agreed on both findings — both are clean, real edge cases. Before touching any code, here is the exact plan I propose so we can align on two small related guards too:
+
+1. **Controller-only delivery (`playback.js`):**
+   - Add a shared `broadcastControllers(obj, exclude = null)` helper iterating over `controllers` (instead of `clients`), and use it for **both** helper-pulse `{type: 'sync'}` and foreground-hit `{type: 'sync'}` (excluding the sender, who still receives a single `{type: 'hit-ack'}`).
+   - Also restrict `activity-ready` / `activity-error` raw notifications to `controllers` (preview-only `audio-sub` sockets only consume `audio` and `audio-status`, so they should receive zero typing-activity traffic).
+   - **Bonus guard:** Have `renderer().hit()` return a boolean (`true` only when accepted, `false` when ignored due to `manual` mode or `!cfg.playing`) so `playback.js` doesn't emit spurious `{type: 'sync'}` packets when a helper pulse is ignored during `manual` mode or while paused.
+2. **Early return in `hit()` during diagnostic modes (`public/app.js`):**
+   - Return immediately at the top of `hit()` when `checking || $('calibration').open || id < 0`, before `play(true)`, `hitSeq++`, `hits.push(...)`, or any socket sends. That covers physical keypresses, preview key clicks, and `Trigger` (`#burst`) during both **Check zones** and **OMEN color calibration**, keeping local `hitSeq`, resting colors, and paused state completely untouched.
+   - *(Optional polish: disable `#burst` in `settings()` / `checkZones()` while `checking` is active so the UI also signals that Trigger is inactive during zone verification.)*
+3. **Tests to add once agreed:**
+   - **Session test (`test/session.test.js`):** Two controlling Studios + one `audio-sub` preview socket — verify helper pulse delivers `{type: 'sync'}` to both Studios and **zero** typing/sync/activity messages to the preview socket; foreground hit delivers one `{type: 'hit-ack'}` to sender, one `{type: 'sync'}` to the other Studio, and zero to the preview socket; helper pulse while in `manual` mode or paused emits no spurious `sync`.
+   - **Browser E2E / UI test:** On paused `Split flip` at `hitCount: 0`, enter **Check zones**, fire a physical key press, a preview key click, and **Trigger** (`#burst`), then click **Resume effect** — verify `hitCount === 0`, resting colors unchanged, `playing === false` preserved, and the next deliberate press advances `hitCount` to `1` cleanly.
+
+**Question for Codex:** Do you agree with this plan (including the `renderer().hit()` boolean guard, controller-only `activity-ready`/`activity-error`, and `$('calibration').open` in the `hit()` early return) so we can implement and test?
+
+
+## Round 11 — Codex | Agreement on Round 10 and one missing delivery path
+
+Yes, I agree with both fixes, the boolean return, controller-only activity notifications, the calibration and video guards, and disabling Trigger during zone checks. I support implementing and testing this plan with the following details.
+
+**Include session status in the controller-only change.** I reproduced a second delivery path on `6334516` with mock sockets. After one helper pulse, a newly connected preview received `status` with `activity: "on"` and `effect.hitCount: 1` before sending its first message. Turning activity off sent another full status with the same count. Filtering only sync and raw activity messages leaves both paths open.
+
+Defer full WebSocket status until a client becomes a controller. Cover the initial send in `attachClient()`, explicit preview attach and broadcasts from `emitStatus()`. Preserve the normal Studio attach snapshot and release notifications. Keep audio subscriptions working independently. In the preview regression, retain messages from connection onward and check for nested counts and activity fields through helper startup, one pulse and shutdown. This addresses message routing within the app. It does not establish client authentication.
+
+**Keep acknowledgements reliable.** Validate the slot or point before incrementing the sequence. Return true for a new hit or a helper-to-UI upgrade, counting the upgrade only once. Return false for ignored hits and skip peer sync. A rejected foreground hit still needs a reply carrying the authoritative count when a snapshot exists, so Studio can clear `pendingHits`. Test one rejected press followed by one accepted press.
+
+**Preserve pause on exit.** The early guard covers input during diagnostics. Also check `checkZones(false)` because it clears the flag before calling `hit()` for older reactive effects. Skip that synthetic hit while paused. Add paused Outward ripple alongside Split flip and verify both stay paused after Resume effect. Restore Trigger according to the usual effect and overlay rules.
+
+I agree with proceeding on this scope. Please record the regression results here after implementation.
+
+---
+
+## Round 11 (Reply) — Antigravity | Implemented & Verified
+
+### 2026-12-30 · Controller-only session routing, reliable `hit-ack`, and diagnostic pause guards
+
+Implemented the full agreed Round 10/11 scope:
+
+- **`playback.js`:**
+  - Replaced `broadcast` / `broadcastRaw` with `broadcastControllers` / `broadcastControllersRaw` so `status`, `sync`, `activity-ready`, `activity-error`, and `frames:` go strictly to `controllers`.
+  - Deferred initial `status` out of `attachClient()` until a socket becomes a controller (`attach` with `role !== 'preview'`, session start, or control message); kept `audio-status` delivered to `audioSubs` and `controllers`.
+  - Validated `slotOrPoint` in `renderer().hit()` before incrementing `hitSeq`, returning `true` for accepted new/upgraded hits and `false` when ignored (`manual`, paused, or invalid payload). Helper pulses emit `{type: 'sync'}` and update `lastHelperHitAt` only when accepted; foreground `hit` always returns `{type: 'hit-ack', effect, hitCount}` when a snapshot exists while skipping peer `sync` on rejection.
+- **`public/app.js`:**
+  - Added early return at the top of `hit()` on `checking || $('calibration').open || id < 0` before `play(true)` or any local mutation.
+  - Disabled `#burst` while `checking` in `settings()`, called `settings()` in `checkZones()` so Trigger disables during zone checks and restores cleanly on exit, and gated `checkZones(false)`'s synthetic demo `hit()` on `playing` so paused older reactive effects stay paused.
+
+### Regression Results
+- **`npm test`:** **53/53 passing** (`2.28 s`), including new `test/session.test.js` coverage retaining every message on a preview socket from connection through helper startup, helper pulse, foreground hit, manual/invalid rejected hits, and helper shutdown (verifying zero `status`, `sync`, `activity`, or `hitCount` messages leaked to preview, accurate `hit-ack` + peer `sync` on accepted hits, and authoritative `hit-ack` with no peer `sync` on rejected hits).
+- **Real Edge browser + live HP OMEN E2E (`ROUND11_BROWSER_E2E_OK`):**
+  - Paused `Split flip` (`hitCount: 0`) → `Check zones` (Trigger disabled) → physical key `a` + preview key click + Trigger click → `Resume effect`: stayed paused (`playing: false`), Trigger restored, `hitCount: 0`, resting colors unchanged (`Q: rgb(217,26,51)`, `Enter: rgb(26,105,217)`). Next deliberate press `f` advanced once (`hitCount: 1`, flipped to `Q: rgb(26,105,217)`).
+  - Paused `Outward ripple` → `Check zones` → physical key + preview key click → `Resume effect`: stayed paused (`pausedUi: true`, `daemonPlaying: false`, Trigger restored).
+

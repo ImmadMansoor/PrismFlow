@@ -52,30 +52,30 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     audioState=state
   }
   function hit(slotOrPoint,now,opts={}){
-    if(!cfg||manual||!cfg.playing)return
+    if(!cfg||manual||!cfg.playing)return false
+    let slot,x,y
+    if(typeof slotOrPoint==='number'){
+      if(!Number.isInteger(slotOrPoint)||slotOrPoint<0||slotOrPoint>3)return false
+      slot=slotOrPoint
+      ;[x,y]=omenPoints[slotOrPoint]
+    }else if(slotOrPoint&&Number.isFinite(slotOrPoint.x)&&Number.isFinite(slotOrPoint.y)){
+      slot=Number.isInteger(slotOrPoint.slot)&&slotOrPoint.slot>=0&&slotOrPoint.slot<=3
+        ?slotOrPoint.slot:2
+      x=slotOrPoint.x
+      y=slotOrPoint.y
+    }else return false
     const replaceMs=opts.replaceRecentHelperMs||0
     const prev=hits[hits.length-1]
     const upgrading=replaceMs>0&&prev?.source==='helper'&&now-prev.wallTime<=replaceMs
     const seq=upgrading?(prev.seq||hitSeq):(++hitSeq)
-    let entry
-    if(typeof slotOrPoint==='number'){
-      if(!Number.isInteger(slotOrPoint)||slotOrPoint<0||slotOrPoint>3)return
-      const [x,y]=omenPoints[slotOrPoint]
-      entry={slot:slotOrPoint,x,y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now,seq}
-    }else if(slotOrPoint&&Number.isFinite(slotOrPoint.x)&&Number.isFinite(slotOrPoint.y)){
-      const slot=Number.isInteger(slotOrPoint.slot)&&slotOrPoint.slot>=0&&slotOrPoint.slot<=3
-        ?slotOrPoint.slot:2
-      entry={slot,x:slotOrPoint.x,y:slotOrPoint.y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now,seq}
-    }else{
-      if(!upgrading)hitSeq--
-      return
-    }
+    const entry={slot,x,y,t:clock(now),fresh:true,source:opts.source||'ui',wallTime:now,seq}
     if(upgrading){
       hits[hits.length-1]=entry
-      return
+      return true
     }
     hits.push(entry)
     if(hits.length>24)hits.shift()
+    return true
   }
   function setPlaying(playing,now){
     if(!cfg||cfg.playing===playing)return false
@@ -217,7 +217,8 @@ export function createSessionManager({
 
   function emitAudioStatus(){
     const msg=JSON.stringify({type:'audio-status',status:audioStatus})
-    for(const ws of clients)if(ws.readyState===1)ws.send(msg)
+    const targets=new Set([...audioSubs,...controllers])
+    for(const ws of targets)if(ws.readyState===1)ws.send(msg)
   }
 
   function resolveNative(id,meta={}){
@@ -247,12 +248,12 @@ export function createSessionManager({
   function sendJson(ws,obj){
     if(ws.readyState===1)ws.send(JSON.stringify(obj))
   }
-  function broadcast(obj){
+  function broadcastControllers(obj,exclude=null){
     const text=JSON.stringify(obj)
-    for(const ws of clients)if(ws.readyState===1)ws.send(text)
+    for(const ws of controllers)if(ws!==exclude&&ws.readyState===1)ws.send(text)
   }
-  function broadcastRaw(text){
-    for(const ws of clients)if(ws.readyState===1)ws.send(text)
+  function broadcastControllersRaw(text){
+    for(const ws of controllers)if(ws.readyState===1)ws.send(text)
   }
 
   function isFocused(s){
@@ -289,7 +290,7 @@ export function createSessionManager({
   }
 
   function emitStatus(extra={}){
-    broadcast({type:'status',...status(),...extra})
+    broadcastControllers({type:'status',...status(),...extra})
   }
 
   function stopInput(s){
@@ -319,21 +320,21 @@ export function createSessionManager({
       if(isFocused(s))return
       const now=performance.now()
       if(now-s.lastUiHitAt<90)return
+      if(!s.player.hit(s.layout==='omen'?2:{x:.5,y:.5,slot:2},now,{source:'helper'}))return
       s.lastHelperHitAt=now
-      s.player.hit(s.layout==='omen'?2:{x:.5,y:.5,slot:2},now,{source:'helper'})
       const snap=s.player.snapshot(now)
-      if(snap)broadcast({type:'sync',effect:snap.effect,hitCount:snap.hitCount})
+      if(snap)broadcastControllers({type:'sync',effect:snap.effect,hitCount:snap.hitCount})
       draw(s)
     },()=>{
       if(session!==s||state!=='streaming')return
       s.activityState='on'
-      broadcastRaw('activity-ready')
+      broadcastControllersRaw('activity-ready')
       emitStatus()
     },()=>{
       if(session!==s)return
       s.stopInput=null
       s.activityState='error'
-      broadcastRaw('activity-error')
+      broadcastControllersRaw('activity-error')
       emitStatus()
     })
   }
@@ -358,7 +359,7 @@ export function createSessionManager({
         try{
           bridge.send({id:s.id,colors})
           s.frames++
-          if(s.frames===1||s.frames%16===0)broadcastRaw('frames:'+s.frames)
+          if(s.frames===1||s.frames%16===0)broadcastControllersRaw('frames:'+s.frames)
           s.timer=setTimeout(()=>draw(s),minInterval)
         }catch(e){
           clearTimeout(s.timer)
@@ -431,7 +432,7 @@ export function createSessionManager({
         if(session!==s)return
         if(msg==='ready'||msg?.type==='ready'){
           if(!s.ready&&s.previous)s.frames++
-          if(s.frames===1||s.frames%8===0)broadcastRaw('frames:'+s.frames)
+          if(s.frames===1||s.frames%8===0)broadcastControllersRaw('frames:'+s.frames)
           s.ready=true
           draw(s)
           return
@@ -625,17 +626,15 @@ export function createSessionManager({
     ping.unref?.()
     client.on('pong',()=>{alive=true})
 
-    if(session){
-      sendJson(client,{type:'status',...status()})
-    }
-
     client.on('message',raw=>{
       try{
         const msg=JSON.parse(raw)
         if(msg.type==='attach'){
           clearTimeout(auth)
-          if(msg.role!=='preview')controllers.add(client)
-          sendJson(client,{type:'status',...status()})
+          if(msg.role!=='preview'){
+            controllers.add(client)
+            sendJson(client,{type:'status',...status()})
+          }
           return
         }
         if(msg.type==='audio-sub'){
@@ -677,17 +676,16 @@ export function createSessionManager({
             break
           case 'manual': session.player.setManual(msg.colors);break
           case 'hit':{
-            session.lastUiHitAt=now
-            session.player.hit(
+            const accepted=session.player.hit(
               Number.isFinite(msg.x)&&Number.isFinite(msg.y)?{x:msg.x,y:msg.y,slot:msg.slot}:msg.slot,
               now,
               {source:'ui',replaceRecentHelperMs:90}
             )
+            if(accepted)session.lastUiHitAt=now
             const snap=session.player.snapshot(now)
             if(snap){
               sendJson(client,{type:'hit-ack',effect:snap.effect,hitCount:snap.hitCount})
-              const otherSync=JSON.stringify({type:'sync',effect:snap.effect,hitCount:snap.hitCount})
-              for(const ws of controllers)if(ws!==client&&ws.readyState===1)ws.send(otherSync)
+              if(accepted)broadcastControllers({type:'sync',effect:snap.effect,hitCount:snap.hitCount},client)
             }
             break
           }

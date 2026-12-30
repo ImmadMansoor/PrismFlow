@@ -35,8 +35,9 @@ function updateCycleHighlight(){
   }
 }
 function hit(x=.5,y=.5,slot){
+  if(checking||$('calibration').open||id<0)return
   if(!playing) play(true)
-  if(device?.live&&id>=0&&!checking){
+  if(device?.live){
     // Sync any pre-press state (like resume from pause or slider changes) BEFORE incrementing hitSeq!
     syncLive()
   }
@@ -44,7 +45,7 @@ function hit(x=.5,y=.5,slot){
   hits.push({x,y,t,slot,seq:hitSeq})
   hits=hits.slice(-24)
   updateCycleHighlight()
-  if(device?.live&&id>=0&&!checking){
+  if(device?.live){
     pendingHits++
     post({type:'hit',x,y,slot:slot??omenZone('',x)})
   }
@@ -180,7 +181,7 @@ function settings(){
   $('hexAu').textContent=$('audioColor').value.toUpperCase()
   $('audioBar').classList.toggle('inactive',!$('audioOn').checked)
   $('audioBar').hidden=id===-1
-  $('burst').disabled=(id===5&&!$('overlayOn').checked)||(id===splitDuo&&!$('overlayOn').checked)||id===-1
+  $('burst').disabled=checking||(id===5&&!$('overlayOn').checked)||(id===splitDuo&&!$('overlayOn').checked)||id===-1
   video.playbackRate=+$('speed').value/100
   const a=$('first').value,b=$('second').value
   $('hexA').textContent=a.toUpperCase()
@@ -422,8 +423,9 @@ function checkZones(on){
   checking=on
   verify.textContent=on?'Resume effect':'Check zones'
   $('calibrate').hidden=on||!device?.canCalibrate
+  settings()
   if(device?.canCheckZones)$('info').textContent=on?'QWER + ASDF red · Left green · Middle blue · Right white':'Streaming to '+device.name
-  if(!on&&device?.canCheckZones&&reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))hit()
+  if(!on&&playing&&device?.canCheckZones&&reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))hit()
 }
 verify.onclick=()=>checkZones(!checking)
 try{
