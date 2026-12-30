@@ -43,8 +43,6 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     if(!cfg||cfg.effect!==c.effect||c.reset){
       hits=[]
       hitSeq=Number.isInteger(c.hitCount)&&c.hitCount>=0?c.hitCount:0
-    }else if(Number.isInteger(c.hitCount)&&c.hitCount>hitSeq){
-      hitSeq=c.hitCount
     }
     cfg={...c,brightness,order,overlay,audio,colors}
     origin=now
@@ -323,6 +321,8 @@ export function createSessionManager({
       if(now-s.lastUiHitAt<90)return
       s.lastHelperHitAt=now
       s.player.hit(s.layout==='omen'?2:{x:.5,y:.5,slot:2},now,{source:'helper'})
+      const snap=s.player.snapshot(now)
+      if(snap)broadcast({type:'sync',effect:snap.effect,hitCount:snap.hitCount})
       draw(s)
     },()=>{
       if(session!==s||state!=='streaming')return
@@ -676,18 +676,31 @@ export function createSessionManager({
             syncAudioCapture()
             break
           case 'manual': session.player.setManual(msg.colors);break
-          case 'hit':
+          case 'hit':{
             session.lastUiHitAt=now
             session.player.hit(
               Number.isFinite(msg.x)&&Number.isFinite(msg.y)?{x:msg.x,y:msg.y,slot:msg.slot}:msg.slot,
               now,
               {source:'ui',replaceRecentHelperMs:90}
             )
+            const snap=session.player.snapshot(now)
+            if(snap){
+              sendJson(client,{type:'hit-ack',effect:snap.effect,hitCount:snap.hitCount})
+              const otherSync=JSON.stringify({type:'sync',effect:snap.effect,hitCount:snap.hitCount})
+              for(const ws of controllers)if(ws!==client&&ws.readyState===1)ws.send(otherSync)
+            }
             break
-          case 'focus':
-            if(msg.focused===true)session.focusedClients.add(client)
-            else session.focusedClients.delete(client)
+          }
+          case 'focus':{
+            if(msg.focused===true){
+              session.focusedClients.add(client)
+              const snap=session.player.snapshot(now)
+              if(snap)sendJson(client,{type:'sync',effect:snap.effect,hitCount:snap.hitCount})
+            }else{
+              session.focusedClients.delete(client)
+            }
             break
+          }
           case 'activity': setActivity(session,msg.enabled===true);break
           case 'persist': setPersistInTray(msg.enabled===true);break
           default: return client.close()

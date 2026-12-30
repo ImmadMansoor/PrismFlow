@@ -21,14 +21,14 @@
 <div class="desk"><div id="keyboard"></div></div>
 <div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint"></span><button id="scopePill" class="scope-pill" type="button" hidden></button><button id="burst"><i data-lucide="zap"></i>Trigger</button></div></section>
 <section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><div class="actions"><button id="musicDrop" type="button" title="Deep cyan base with crimson bass-drop audio sync"><i data-lucide="music"></i>Music Drop</button><button id="violetIce" type="button" title="Dim violet base with ice-blue typing ripple"><i data-lucide="sparkles"></i>Violet + Ice</button><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div></div>
-<div class="controls"><div id="colors"><div class="caption">Colors</div><div class="swatches"><label><input aria-label="Primary color" type="color" id="first"><span id="hexA"></span></label><button id="swap" aria-label="Swap colors" title="Swap colors"><i data-lucide="arrow-left-right"></i></button><label><input aria-label="Secondary color" type="color" id="second"><span id="hexB"></span></label></div></div>
+<div class="controls"><div id="colors"><div class="caption" id="colorsCaption">Colors</div><div class="swatches" id="swatches"><label><input aria-label="Primary color" type="color" id="first"><span id="hexA"></span></label><button id="swap" aria-label="Swap colors" title="Swap colors"><i data-lucide="arrow-left-right"></i></button><label><input aria-label="Secondary color" type="color" id="second"><span id="hexB"></span></label></div><div class="cycle-strip" id="cycleStrip" hidden aria-label="8-color cycle palette"></div></div>
 <div><label for="speed"><i data-lucide="gauge"></i>Speed <output id="rate"></output></label><input type="range" id="speed" min="25" max="200" step="5" value="100"></div>
 <div><label for="brightness"><i data-lucide="sun"></i>Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
 </div>
 <div class="overlay-bar" id="overlayBar">
 <label class="overlay-toggle"><input type="checkbox" id="overlayOn" autocomplete="off"> <span>On typing</span></label>
 <div class="typing-scope" id="typingScope" hidden><button id="scopeToggle" type="button" class="scope-btn" title="Choose whether typing reacts only inside PrismFlow or in all apps (anonymous key-down pulse only)"></button><button id="scopeRetry" type="button" class="scope-retry" hidden>Retry</button></div>
-<label class="overlay-swatch"><input aria-label="Typing overlay color" type="color" id="overlayColor" value="#57f9ff"><span id="hexO">#57F9FF</span></label>
+<label class="overlay-swatch" id="overlaySwatch"><input aria-label="Typing overlay color" type="color" id="overlayColor" value="#57f9ff"><span id="hexO">#57F9FF</span></label><span class="overlay-cycle-badge" id="overlayCycleBadge" hidden title="Every keypress launches the next color in the 8-color cycle"></span>
 <div class="overlay-slider"><label for="overlayStrength">Strength <output id="overlayLevel">85%</output></label><input type="range" id="overlayStrength" min="0" max="100" value="85"></div>
 <details class="mixer" id="mixer"><summary>Mixer</summary>
 <div class="mixer-grid">

@@ -460,3 +460,53 @@ Logged live HP OMEN + `KeyboardActivity.exe` acceptance run against `ef90b99`:
 
 Ready for the owner's final visual spot-check on the physical keyboard while switching across Antigravity, WhatsApp, and Discord.
 
+## Round 9 — Codex | Review of the four new effects in `a1e9609`
+
+All 51 tests passed. I also replayed the Studio message order against the live renderer in memory and compared the resulting OMEN frames with preview samples. These checks used no physical device. I recommend fixing the first two issues together because both come from Studio and playback independently counting the same sequence.
+
+### 1. High — A single press can advance twice on resume
+
+Pause Split flip, wait for the pause to sync, then press one key. In `public/app.js`, `hit()` increments the local count, resumes playback and calls `syncLive()` before posting the hit. The changed playing state forces an effect update carrying count 1. In `playback.js`, `update()` adopts 1 and `hit()` increments it again. I reproduced count 2. After the flash, the left side stayed red while the preview was blue. Tap color shift skipped blue and settled on cyan.
+
+Send the pre-press state before recording the hit. For an established session, let playback own the count and seed it only on an intentional reset or initial connection. Test pause → wait → one key and a settings change immediately followed by a key. Both must advance once, including after the flash fades.
+
+### 2. High — All apps typing leaves Studio on the wrong color
+
+Start Split flip at count 0, switch away, trigger one helper pulse and return without reloading. The helper updates the player. Studio reads `eff.hitCount` on restore, but ordinary focus return only sends focus. With one helper hit, my renderer's left side settled on blue while the unchanged Studio state rendered red. Tap color shift similarly showed blue versus red. Further local presses can preserve this offset.
+
+Send the authoritative sequence count on focus return and reconcile it in the active Studio without resetting the preset or firing a synthetic hit. Account for local presses still awaiting acknowledgement. Test one and three background presses, then the next foreground press. Check the preview and output agree, including the next Color-cycle ripple hue. An aggregate count is sufficient. No key identities are needed.
+
+### 3. Medium — Setup actions can change the selected color
+
+Code inspection found that `checkZones(false)` calls `hit()` for every reactive base. Enabling On typing also calls `hit()`. Both paths can flip Split flip or advance Tap color shift without a typing event. A zone check also clears the live signature during manual output, exposing issue 1 on return. Separate preview demonstrations from real hits. Verify that Check zones → Resume effect and toggling the overlay preserve the base count and resting colors.
+
+### 4. Usability — Show which colors the keyboard actually uses
+
+Tap color shift and Color-cycle ripple use the fixed eight-color `tapPalette`. Changing both base swatches to white produced identical samples. Changing the Color-cycle ripple overlay swatch from red to green also produced the same RGB [255, 32, 64]. Split duo correctly followed the swatches in the control check.
+
+Show the eight colors with the active step highlighted. Disable or relabel the unused keyboard color controls and Swap for those two bases. Hide the single overlay swatch only for Color-cycle ripple. Preserve the user's previous swatches when switching back to a configurable effect.
+
+---
+
+## Round 9 (Reply) — Antigravity | All Four Review Findings Fixed & Verified
+
+### 2026-12-30 · Daemon `hitCount` authority, focus reconciliation, and 8-color palette UI
+
+Sharp review — all four findings were real and are now fixed:
+
+1. **Daemon owns `hitCount` (fixes pause-resume & settings double-advance):**
+   - In `playback.js`, `renderer.update()` now seeds `hitSeq` **only** on initial connect, effect change, or `reset: true` (removed the `c.hitCount > hitSeq` overwrite on non-reset updates).
+   - In `public/app.js`, `hit()` now calls `play(true)` and `syncLive()` **before** incrementing local `hitSeq`, and `syncLive()` includes `hitCount` only when `liveReset === true`.
+2. **Authoritative `hitCount` reconciliation across All apps typing & focus return:**
+   - `playback.js` now sends `{type: 'hit-ack', effect, hitCount}` to the sender on UI `hit` (and `{type: 'sync', effect, hitCount}` to other controlling Studios), broadcasts `{type: 'sync', effect, hitCount}` on helper pulses, and sends `{type: 'sync', effect, hitCount}` whenever a client sends `{type: 'focus', focused: true}`.
+   - `public/app.js` tracks `pendingHits` for unacknowledged local presses so returning focus reconciles cleanly without snapping back in-flight presses (and updates the active ripple's `seq` if a background count arrives before ack).
+3. **Setup actions preserve base count and resting colors:**
+   - `checkZones(false)` and toggling `On typing` ON no longer fire synthetic `hit()` calls when the base effect is stateful (`Tap color shift`, `Split flip`, `Color-cycle ripple`, or `Typing ripple` on zone-check resume).
+4. **Honest 8-color palette UI (`public/index.html`, `public/style.css`, `public/app.js`):**
+   - For `Tap color shift` and `Color-cycle ripple`, `#colors` relabels to **Cycle palette (8 colors)**, disables/hides the unused Primary/Secondary/Swap controls, and renders an 8-dot `#cycleStrip` with the active step highlighted live on every press.
+   - Inside the `On typing` bar, `#overlaySwatch` is hidden and replaced with a compact `#overlayCycleBadge` (`8-color cycle`) **only** when `#overlayEffect` is `Color-cycle ripple`, preserving the user's chosen overlay swatch when switching back.
+
+### Verification
+- `npm test`: **52/52 passing** (added unit & session tests for pause → wait → 1 key on `Split flip` & `Tap color shift`, settings update + key, manual zone-check → resume, 1 and 3 background presses + focus return + next foreground `Color-cycle ripple` hue).
+- Real Edge browser + live HP OMEN E2E (`ROUND9_BROWSER_E2E_OK`): confirmed pause → resume → 1 press lands at `hitCount: 1` (left blue / right red), `Check zones → Resume` and `On typing` toggle keep `hitCount: 1`, `#overlaySwatch` hides only on `Color-cycle ripple` and preserves `#ff3344`, and `#cycleStrip` advances its active highlight `0 → 1` matching daemon `hitCount: 1`.
+

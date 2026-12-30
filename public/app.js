@@ -10,14 +10,42 @@ const rows=[
   'Ctrl:1.3 Win:1.3 Alt:1.3 Space:6.1 Alt Fn ← ↓ →'
 ]
 const special={Esc:'Escape',Caps:'CapsLock',Win:'MetaLeft',Ctrl:'ControlLeft',Del:'Delete','↑':'ArrowUp','↓':'ArrowDown','←':'ArrowLeft','→':'ArrowRight'}
-let t=0,last=0,painted=-100,sent=-100,hits=[],hitSeq=0,playing=true,id=0,palette,device,busy=false
+let t=0,last=0,painted=-100,sent=-100,hits=[],hitSeq=0,pendingHits=0,playing=true,id=0,palette,device,busy=false
+const fixedCycleEffects=new Set([tapShift,colorRipple])
+const cycleDots=[]
+for(const rgb of tapPalette){
+  const dot=document.createElement('span')
+  dot.className='cycle-dot'
+  dot.style.setProperty('--dot','rgb('+rgb.join(',')+')')
+  $('cycleStrip').append(dot)
+  cycleDots.push(dot)
+  const mini=document.createElement('i')
+  mini.style.setProperty('--dot','rgb('+rgb.join(',')+')')
+  $('overlayCycleBadge').append(mini)
+}
+const badgeLabel=document.createElement('span')
+badgeLabel.textContent='8-color cycle'
+$('overlayCycleBadge').append(badgeLabel)
+function updateCycleHighlight(){
+  const active=id===colorRipple
+    ?((Math.max(0,hitSeq-1))%tapPalette.length)
+    :((hitSeq%tapPalette.length)+tapPalette.length)%tapPalette.length
+  for(let i=0;i<cycleDots.length;i++){
+    cycleDots[i].classList.toggle('active',i===active)
+  }
+}
 function hit(x=.5,y=.5,slot){
+  if(!playing) play(true)
+  if(device?.live&&id>=0&&!checking){
+    // Sync any pre-press state (like resume from pause or slider changes) BEFORE incrementing hitSeq!
+    syncLive()
+  }
   hitSeq++
   hits.push({x,y,t,slot,seq:hitSeq})
   hits=hits.slice(-24)
-  if(!playing) play(true)
+  updateCycleHighlight()
   if(device?.live&&id>=0&&!checking){
-    syncLive()
+    pendingHits++
     post({type:'hit',x,y,slot:slot??omenZone('',x)})
   }
 }
@@ -137,6 +165,17 @@ function settings(){
   $('hexO').textContent=$('overlayColor').value.toUpperCase()
   $('overlayBar').classList.toggle('inactive',!$('overlayOn').checked)
   $('overlayBar').hidden=id===-1
+  const overlayUsesCycle=+$('overlayEffect').value===colorRipple
+  $('overlaySwatch').hidden=overlayUsesCycle
+  $('overlayCycleBadge').hidden=!overlayUsesCycle
+  const baseUsesCycle=fixedCycleEffects.has(id)
+  $('swatches').hidden=baseUsesCycle
+  $('cycleStrip').hidden=!baseUsesCycle
+  $('colorsCaption').textContent=baseUsesCycle?'Cycle palette (8 colors)':'Colors'
+  $('first').disabled=baseUsesCycle
+  $('second').disabled=id===5||baseUsesCycle
+  $('swap').disabled=id===5||baseUsesCycle
+  updateCycleHighlight()
   $('audioSensVal').value=(+$('audioSens').value/100).toFixed(2)+'×'
   $('hexAu').textContent=$('audioColor').value.toUpperCase()
   $('audioBar').classList.toggle('inactive',!$('audioOn').checked)
@@ -175,7 +214,7 @@ function applyAudioControls(au,skipSub=false){
 function select(i,p,opts={}){
   liveReset=!opts.preserveLive
   if(checking)checkZones(false)
-  id=i;hits=[];hitSeq=Number.isInteger(opts.hitCount)&&opts.hitCount>=0?opts.hitCount:0;t=opts.time??0
+  id=i;hits=[];hitSeq=Number.isInteger(opts.hitCount)&&opts.hitCount>=0?opts.hitCount:0;pendingHits=0;t=opts.time??0
   const [name,,a,b]=effects[i]||['Video loop',null,'#ffffff','#000000']
   $('title').textContent=name
   $('first').value=p?.a||a;$('second').value=p?.b||b
@@ -275,7 +314,7 @@ function play(run){
 for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay','audioColor','audioSens'])$(name).oninput=settings
 for(const name of ['overlayOn','overlayEffect','overlayBlend'])$(name).onchange=()=>{
   settings()
-  if(name==='overlayOn'&&$('overlayOn').checked)hit()
+  if(name==='overlayOn'&&$('overlayOn').checked&&![tapShift,splitFlip,colorRipple].includes(id))hit()
   $(name).blur()
 }
 for(const name of ['audioOn','audioMode','audioBlend'])$(name).onchange=()=>{
@@ -384,7 +423,7 @@ function checkZones(on){
   verify.textContent=on?'Resume effect':'Check zones'
   $('calibrate').hidden=on||!device?.canCalibrate
   if(device?.canCheckZones)$('info').textContent=on?'QWER + ASDF red · Left green · Middle blue · Right white':'Streaming to '+device.name
-  if(!on&&device?.canCheckZones&&reactive(id))hit()
+  if(!on&&device?.canCheckZones&&reactive(id)&&![typingRipple,tapShift,splitFlip,colorRipple].includes(id))hit()
 }
 verify.onclick=()=>checkZones(!checking)
 try{
@@ -503,7 +542,7 @@ function syncLive(manual){
   const next=currentLiveSignature()
   if(next===signature&&!liveReset)return
   const scale=+$('brightness').value/100
-  post({
+  const payload={
     type:'effect',
     effect:id,
     speed:+$('speed').value/100,
@@ -512,12 +551,13 @@ function syncLive(manual){
     reset:liveReset,
     brightness:scale,
     colors:{a:$('first').value,b:$('second').value},
-    hitCount:hitSeq,
     order:device?.canCalibrate?order:[0,1,2],
     overlay:ov,
     audio:au,
     palette:palette.map(rgb=>rgb.map(Math.round))
-  })
+  }
+  if(liveReset)payload.hitCount=hitSeq
+  post(payload)
   signature=next;liveReset=false
 }
 function focusLive(){
@@ -668,6 +708,23 @@ function connectLive(d,reattach=false){
     try{
       const msg=JSON.parse(data)
       if(msg.type==='status')applySessionState(msg)
+      else if(msg.type==='hit-ack'){
+        pendingHits=Math.max(0,pendingHits-1)
+        if(msg.effect===id&&Number.isInteger(msg.hitCount)&&pendingHits===0){
+          hitSeq=msg.hitCount
+          if(hits.length)hits[hits.length-1].seq=hitSeq
+          updateCycleHighlight()
+        }
+      }else if(msg.type==='sync'){
+        if(msg.effect===id&&Number.isInteger(msg.hitCount)){
+          if(pendingHits===0)hitSeq=msg.hitCount
+          else{
+            hitSeq=Math.max(hitSeq,msg.hitCount+pendingHits)
+            if(hits.length)hits[hits.length-1].seq=hitSeq
+          }
+          updateCycleHighlight()
+        }
+      }
       else if(msg.type==='audio'||msg.type==='audio-status')handleAudioMessage(msg)
     }catch{}
   }
@@ -688,6 +745,7 @@ function stopActiveDevice(){
 function output(d,msg,alreadyStopped=false){
   if(socket){const s=socket;socket=null;if(s.readyState<2)s.close()}
   releasing=false
+  pendingHits=0
   $('connect').disabled=false
   $('background').hidden=!d?.live
   if(!d?.reattach){

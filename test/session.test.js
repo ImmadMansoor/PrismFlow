@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {EventEmitter} from 'node:events'
 import {makeOmen} from '../omen.js'
 import {createSessionManager,renderer} from '../playback.js'
+import {tapShift,splitFlip,colorRipple,tapPalette,sampleCompositeOmen} from '../public/engine.js'
 
 function mockOmenDevice({failRelease=false}={}){
   const writes=[]
@@ -341,6 +342,107 @@ test('focus-handoff deduplication matches single-hit reference in both event ord
   await new Promise(r=>setTimeout(r,60))
   const secondFrames=frames.slice(beforeSecondPress)
   assert.ok(secondFrames.some(f=>f[2][0]>200),'Distinct press outside 90ms window must trigger center-zone hit')
+
+  await mgr.stop({reason:'cleanup'})
+  ws.close()
+})
+
+test('playback owns hitCount across pause-resume, settings updates, manual resume, and background sync',async()=>{
+  const {omen}=mockOmenDevice()
+  const dev=omen.scan()
+  const frames=[]
+  const worker=mockWorker()
+  const origPost=worker.postMessage
+  worker.postMessage=msg=>{
+    if(msg?.type==='frame'){
+      frames.push(msg.colors)
+      setImmediate(()=>worker.emit('message',{type:'ready'}))
+      return
+    }
+    origPost(msg)
+  }
+  let pulseFn=null
+  const mgr=createSessionManager({
+    omen,
+    spawnWorker:()=>worker,
+    startActivity:(pulse,ready)=>{pulseFn=pulse;setImmediate(ready);return ()=>{pulseFn=null}}
+  })
+  const pal=Array.from({length:256},(_,n)=>[n,n,n])
+  const redBlue={a:'#ff1e3c',b:'#1e7bff'}
+  const ws=mockWs()
+  mgr.attachClient(ws)
+  ws.emit('message',JSON.stringify({id:dev.id,name:dev.name}))
+  ws.emit('message',JSON.stringify({type:'focus',focused:true}))
+  ws.emit('message',JSON.stringify({type:'activity',enabled:true}))
+  await new Promise(r=>setTimeout(r,20))
+
+  // 1) Pause Split flip -> wait -> resume + single press MUST advance hitCount from 0 to 1 (NOT 2!)
+  const splitBase={
+    type:'effect',effect:splitFlip,speed:1,time:0,playing:true,reset:true,brightness:1,
+    colors:redBlue,hitCount:0,order:[0,1,2],overlay:null,audio:null,palette:pal
+  }
+  ws.emit('message',JSON.stringify(splitBase))
+  ws.emit('message',JSON.stringify({...splitBase,playing:false,reset:false}))
+  await new Promise(r=>setTimeout(r,20))
+  // Even if a client sends a stale/optimistic hitCount on resume, non-reset update MUST NOT advance hitCount
+  ws.emit('message',JSON.stringify({...splitBase,playing:true,reset:false,hitCount:1}))
+  ws.emit('message',JSON.stringify({type:'hit',slot:0,x:0.19,y:0.4}))
+  assert.equal(mgr.status().effect.hitCount,1)
+  const ack1=ws.sent.map(s=>{try{return JSON.parse(s)}catch{return null}}).filter(m=>m?.type==='hit-ack').at(-1)
+  assert.deepEqual(ack1,{type:'hit-ack',effect:splitFlip,hitCount:1})
+
+  // 2) Settings change (brightness) immediately followed by one key -> advances once (1 -> 2)
+  ws.emit('message',JSON.stringify({...splitBase,brightness:0.8,reset:false,hitCount:99}))
+  ws.emit('message',JSON.stringify({type:'hit',slot:2,x:0.54,y:0.5}))
+  assert.equal(mgr.status().effect.hitCount,2)
+
+  // 3) Check zones (manual frame) -> Resume effect (non-reset update) preserves hitCount = 2
+  ws.emit('message',JSON.stringify({type:'manual',colors:[[200,0,0],[0,200,0],[0,0,200],[150,150,150]]}))
+  ws.emit('message',JSON.stringify({...splitBase,brightness:1,reset:false}))
+  assert.equal(mgr.status().effect.hitCount,2)
+
+  // 4) Background All apps typing: 1 press then focus return syncs authoritative count (2 -> 3), then foreground press -> 4
+  await new Promise(r=>setTimeout(r,110)) // clear 90ms handoff dedupe window from step 2's UI hit
+  ws.emit('message',JSON.stringify({type:'focus',focused:false}))
+  ws.sent.length=0
+  pulseFn()
+  assert.equal(mgr.status().effect.hitCount,3)
+  ws.emit('message',JSON.stringify({type:'focus',focused:true}))
+  const syncAfter1=ws.sent.map(s=>{try{return JSON.parse(s)}catch{return null}}).filter(m=>m?.type==='sync').at(-1)
+  assert.deepEqual(syncAfter1,{type:'sync',effect:splitFlip,hitCount:3})
+  await new Promise(r=>setTimeout(r,110)) // clear 90ms dedupe window
+  ws.emit('message',JSON.stringify({type:'hit',slot:0,x:0.19,y:0.4}))
+  assert.equal(mgr.status().effect.hitCount,4)
+
+  // 5) Color-cycle ripple: 3 background presses then focus return -> next foreground press emits color index 3 (4th hue)
+  ws.emit('message',JSON.stringify({...splitBase,effect:colorRipple,reset:true,hitCount:0}))
+  ws.emit('message',JSON.stringify({type:'focus',focused:false}))
+  await new Promise(r=>setTimeout(r,110)) // clear 90ms handoff dedupe window from step 4's UI hit
+  for(let k=0;k<3;k++){
+    pulseFn()
+    await new Promise(r=>setTimeout(r,15))
+  }
+  assert.equal(mgr.status().effect.hitCount,3)
+  ws.sent.length=0
+  ws.emit('message',JSON.stringify({type:'focus',focused:true}))
+  const syncAfter3=ws.sent.map(s=>{try{return JSON.parse(s)}catch{return null}}).filter(m=>m?.type==='sync').at(-1)
+  assert.deepEqual(syncAfter3,{type:'sync',effect:colorRipple,hitCount:3})
+  await new Promise(r=>setTimeout(r,110))
+  ws.emit('message',JSON.stringify({type:'hit',slot:0,x:0.19,y:0.4}))
+  assert.equal(mgr.status().effect.hitCount,4)
+  // Preview using authoritative hitCount=4 matches tapPalette[3] (neon violet) on the new foreground ripple
+  const previewSample=sampleCompositeOmen({effect:colorRipple,palette:pal,brightness:1},5.0,[{slot:0,x:0.19,y:0.4,t:5.0,seq:4}])
+  assert.ok(previewSample[0][2]>200&&previewSample[0][0]>140,`Expected violet (tapPalette[3]) on 4th press, got ${JSON.stringify(previewSample[0])}`)
+
+  // 6) Tap color shift pause -> resume + 1 press settles on tapPalette[1] (blue), NOT tapPalette[2] (cyan)
+  const p=renderer()
+  p.update({...splitBase,effect:tapShift,reset:true,hitCount:0},0)
+  p.update({...splitBase,effect:tapShift,playing:false,reset:false},100)
+  p.update({...splitBase,effect:tapShift,playing:true,reset:false,hitCount:1},500)
+  p.hit(0,500)
+  p.colors(500)
+  assert.equal(p.snapshot(3000).hitCount,1)
+  assert.deepEqual(p.colors(3000)[0],tapPalette[1])
 
   await mgr.stop({reason:'cleanup'})
   ws.close()
