@@ -150,3 +150,11 @@ footer{flex-wrap:wrap}footer button{font-size:12px;min-height:32px;padding:4px 1
 .overlay-cycle-badge{display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border-radius:10px;background:#1a1c29;border:1px solid #313445;font-size:12px;color:#cfd4eb}
 .overlay-cycle-badge i{display:block;width:9px;height:9px;border-radius:50%;background:var(--dot)}
 .overlay-bar.inactive .overlay-cycle-badge{opacity:.52}
+.swatch-meta{display:grid;gap:1px;line-height:1.15;min-width:0}
+.swatch-meta small{background:none;padding:0;font:550 10.5px Inter,sans-serif;color:var(--sub);letter-spacing:0}
+.scope-prompt{margin:0 2vw 18px;padding:13px 16px;border-radius:14px;border:1px solid #4c4a82;background:linear-gradient(100deg,#1a1c34ee,#141729f2);backdrop-filter:blur(10px);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 18px}
+.scope-prompt-copy{display:grid;gap:3px;flex:1 1 280px}
+.scope-prompt-copy strong{font-size:13.5px;color:#f3f4ff}
+.scope-prompt-copy span{font-size:12px;color:#b8bfd6;line-height:1.4}
+.scope-prompt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.scope-prompt-actions button{min-height:34px;padding:0 13px;font-size:12.5px}

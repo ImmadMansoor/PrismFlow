@@ -10,8 +10,9 @@ const rows=[
   'Ctrl:1.3 Win:1.3 Alt:1.3 Space:6.1 Alt Fn ← ↓ →'
 ]
 const special={Esc:'Escape',Caps:'CapsLock',Win:'MetaLeft',Ctrl:'ControlLeft',Del:'Delete','↑':'ArrowUp','↓':'ArrowDown','←':'ArrowLeft','→':'ArrowRight'}
-let t=0,last=0,painted=-100,sent=-100,hits=[],hitSeq=0,pendingHits=0,playing=true,id=0,palette,device,busy=false
+let t=0,last=0,painted=-100,sent=-100,hits=[],hitSeq=0,pendingHits=0,previewWave=null,playing=true,id=0,palette,device,busy=false
 const fixedCycleEffects=new Set([tapShift,colorRipple])
+const paletteReactive=i=>i===1||(i>=6&&i<=13)||i===typingRipple
 const cycleDots=[]
 for(const rgb of tapPalette){
   const dot=document.createElement('span')
@@ -186,13 +187,22 @@ function settings(){
   const a=$('first').value,b=$('second').value
   $('hexA').textContent=a.toUpperCase()
   $('hexB').textContent=b.toUpperCase()
+  const [lblA,lblB]=id===5?[$('overlayOn').checked?'Idle color':'Color','Unused']
+    :(id===splitDuo||id===splitFlip)?['Left half','Right half']
+    :paletteReactive(id)?['Wave','Base glow']
+    :['Primary','Secondary']
+  $('labelA').textContent=lblA
+  $('labelB').textContent=lblB
+  $('first').setAttribute('aria-label',lblA+' color')
+  $('second').setAttribute('aria-label',lblB+' color')
   document.body.style.setProperty('--a',a)
   for(const key of ['speed','brightness','overlayStrength','overlayDecay','audioSens']){
     const slider=$(key)
     slider.style.setProperty('--fill',100*(slider.value-slider.min)/(slider.max-slider.min)+'%')
   }
   nextDraw=0
-  palette=chroma.scale(['#030411',b,a,chroma.mix(a,'white',.48)]).domain([0,.38,.83,1]).colors(256,'rgb')
+  const floor=paletteReactive(id)&&b.toLowerCase()==='#000000'?'#000000':'#030411'
+  palette=chroma.scale([floor,b,a,chroma.mix(a,'white',.48)]).domain([0,.38,.83,1]).colors(256,'rgb')
   if(id===5)palette[255]=chroma(a).rgb()
   updateScopeUi()
 }
@@ -215,7 +225,7 @@ function applyAudioControls(au,skipSub=false){
 function select(i,p,opts={}){
   liveReset=!opts.preserveLive
   if(checking)checkZones(false)
-  id=i;hits=[];hitSeq=Number.isInteger(opts.hitCount)&&opts.hitCount>=0?opts.hitCount:0;pendingHits=0;t=opts.time??0
+  id=i;hits=[];hitSeq=Number.isInteger(opts.hitCount)&&opts.hitCount>=0?opts.hitCount:0;pendingHits=0;previewWave=null;t=opts.time??0
   const [name,,a,b]=effects[i]||['Video loop',null,'#ffffff','#000000']
   $('title').textContent=name
   $('first').value=p?.a||a;$('second').value=p?.b||b
@@ -227,7 +237,8 @@ function select(i,p,opts={}){
   $('swap').disabled=i===5
   $('save').disabled=i===-1
   $('hint').textContent=i===-1?'Local video · Looping sampled colors'
-    :i===5&&!$('overlayOn').checked?'Static color · Adjust the first swatch or enable On typing'
+    :i===5&&!$('overlayOn').checked?'Static color · Adjust the color swatch or enable On typing'
+    :i===1?'Type or click a key for a wave · Set Base glow to black for dark keys between waves.'
     :i===splitDuo?'Half & half split · Pick any two colors or click Swap'
     :i===splitFlip?'Half & half split · Type or click a key to flip the colors'
     :i===tapShift?'Type or click a key to shift the keyboard to a new color'
@@ -314,6 +325,11 @@ function play(run){
   lucide.createIcons()
 }
 for(const name of ['first','second','speed','brightness','overlayColor','overlayStrength','overlayDecay','audioColor','audioSens'])$(name).oninput=settings
+for(const name of ['first','second'])$(name).onchange=()=>{
+  if(paletteReactive(id)&&!checking&&!$('calibration').open){
+    previewWave={x:.5,y:.5,slot:2,startMs:performance.now()}
+  }
+}
 for(const name of ['overlayOn','overlayEffect','overlayBlend'])$(name).onchange=()=>{
   settings()
   if(name==='overlayOn'){
@@ -462,15 +478,22 @@ for(const b of $('answers').children)b.onclick=()=>{
   $('info').textContent='Streaming to HP OMEN · Color order '+order.map(i=>'RGB'[i]).join('')
 }
 let socket,signature='',liveReset=true,hiddenAt=null,releasing=false
-let activityState='off',wantAllApps=false,appModeActive=false
+let activityState='off',allAppsChoice=null,appModeActive=false
 const allAppsPrefKey='prismflowAllApps'
-function loadSavedAllApps(){
-  try{return localStorage.getItem(allAppsPrefKey)==='1'}catch{return false}
+function loadSavedAllAppsChoice(){
+  try{
+    const v=localStorage.getItem(allAppsPrefKey)
+    return v==='1'||v==='0'?v:null
+  }catch{return null}
 }
-function saveAllApps(enabled){
-  try{localStorage.setItem(allAppsPrefKey,enabled?'1':'0')}catch{}
+function saveAllAppsChoice(choice){
+  allAppsChoice=choice==='1'?'1':'0'
+  try{localStorage.setItem(allAppsPrefKey,allAppsChoice)}catch{}
 }
-wantAllApps=loadSavedAllApps()
+allAppsChoice=loadSavedAllAppsChoice()
+function wantAllApps(){
+  return allAppsChoice==='1'
+}
 function isTypingRelevant(){
   return id>=0&&(reactive(id)||$('overlayOn').checked)
 }
@@ -593,6 +616,8 @@ function updateScopeUi(){
   const live=Boolean(device?.live)
   const typingRelevant=isTypingRelevant()
   const state=live?activityState:'off'
+  const showPrompt=live&&typingRelevant&&allAppsChoice===null&&state==='off'
+  $('scopePrompt').hidden=!showPrompt
   $('typing').checked=live&&(state==='on'||state==='starting')
   $('typingScope').hidden=!live
   const toggle=$('scopeToggle')
@@ -601,11 +626,11 @@ function updateScopeUi(){
   toggle.dataset.state=state
   pill.dataset.state=state
   retry.hidden=state!=='error'
-  pill.hidden=!(live&&(typingRelevant||state!=='off'))
+  pill.hidden=!(live&&((typingRelevant&&!showPrompt)||state!=='off'))
   if(state==='on'){
     toggle.textContent='All apps · Active'
     pill.textContent='Typing: All apps'
-    pill.title='Reacting to key-down activity in all apps (no key names or text). Click to switch to Studio only.'
+    pill.title='Reacting to key-down activity in all apps (no key names or text). Click to switch to Only in PrismFlow.'
     $('activityState').textContent='All apps · Key-down activity only. No key names, text, or app titles. Ripples start in the middle.'
   }else if(state==='starting'){
     toggle.textContent='Starting…'
@@ -616,19 +641,19 @@ function updateScopeUi(){
     toggle.textContent='Unavailable'
     pill.textContent='Typing: Unavailable · Retry'
     pill.title='Background key-down activity could not start. Click to retry.'
-    $('activityState').textContent='Keyboard activity unavailable in other apps. Click Retry or continue in Studio only.'
+    $('activityState').textContent='Keyboard activity unavailable in other apps. Click Retry or continue in PrismFlow only.'
   }else{
-    toggle.textContent='Studio only · Enable all apps'
-    pill.textContent='Typing: Studio only · Enable all apps'
+    toggle.textContent='Only in PrismFlow · Enable in all apps'
+    pill.textContent='Only in PrismFlow · Enable in all apps'
     pill.title='Currently reacts only while PrismFlow is focused. Click to react in all apps (anonymous key-down pulse only).'
     $('activityState').textContent=live&&typingRelevant
-      ?'Studio only · Typing reacts while PrismFlow is focused. Enable All apps to react while using other apps.'
+      ?'Only in PrismFlow · Typing reacts while PrismFlow is focused. Enable in all apps to react while using other apps.'
       :idleStatusText()
   }
 }
 function syncTypingActivity(){
   if(!device?.live||socket?.readyState!==WebSocket.OPEN||releasing)return
-  const needed=wantAllApps&&isTypingRelevant()
+  const needed=wantAllApps()&&isTypingRelevant()
   if(needed){
     if(activityState==='off'){
       activityState='starting'
@@ -643,8 +668,8 @@ function syncTypingActivity(){
 }
 function setTypingScope(enabled,{persistPref=true}={}){
   const want=Boolean(enabled)
-  wantAllApps=want
-  if(persistPref)saveAllApps(want)
+  if(persistPref)saveAllAppsChoice(want?'1':'0')
+  else allAppsChoice=want?'1':'0'
   if(device?.live&&socket?.readyState===WebSocket.OPEN){
     if(want){
       activityState='starting'
@@ -661,6 +686,14 @@ function setTypingScope(enabled,{persistPref=true}={}){
 $('typing').onchange=()=>{
   setTypingScope($('typing').checked)
   $('typing').blur()
+}
+$('promptAllApps').onclick=()=>{
+  setTypingScope(true)
+  $('promptAllApps').blur()
+}
+$('promptStudioOnly').onclick=()=>{
+  setTypingScope(false)
+  $('promptStudioOnly').blur()
 }
 $('scopeToggle').onclick=()=>{
   setTypingScope(activityState!=='on'&&activityState!=='starting')
@@ -934,6 +967,12 @@ function tick(now){
     nextThumb=now+110
   }
   hits=hits.filter(h=>t-h.t<4)
+  let previewHits=hits
+  if(previewWave){
+    const age=(now-previewWave.startMs)/1000
+    if(age>=1.15)previewWave=null
+    else previewHits=[...hits,{x:previewWave.x,y:previewWave.y,slot:previewWave.slot,t:t-age}]
+  }
   const hp=$('layout').value==='omen'
   const n=hp?4:+$('layout').value,lum=+$('brightness').value/100
   const ov=currentOverlay()
@@ -943,12 +982,12 @@ function tick(now){
   const activeColors={a:$('first').value,b:$('second').value}
   const hpColors=checking?reference:hp?(id===-1
     ?omenPoints.map(([x,y])=>videoColor(x,y,.085).map(c=>Math.round(c*lum)))
-    :sampleCompositeOmen({effect:id,palette:rawPalette,colors:activeColors,hitCount:hitSeq,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},t,hits,auState)):null
+    :sampleCompositeOmen({effect:id,palette:rawPalette,colors:activeColors,hitCount:hitSeq,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},t,previewHits,auState)):null
   let keyRgb=null
   if(!hp&&id>=0){
     keyRgb=sampleCompositePoints(
       {effect:id,palette:rawPalette,colors:activeColors,hitCount:hitSeq,overlay:ov,audio:au,brightness:lum,order:[0,1,2]},
-      keys.map(k=>[k.x,k.y]),n,t,hits,auState
+      keys.map(k=>[k.x,k.y]),n,t,previewHits,auState
     )
   }
   const cache=new Map()

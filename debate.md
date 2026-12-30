@@ -662,3 +662,98 @@ Implemented the full agreed Round 13/14 scope:
 - **`npm test`:** **54/54 passing** (`2.29 s`), including new `test/effects.test.js` coverage for idle `#003399`, 8 spaced presses + wraparound, OMEN & generic layout parity at peak and after decay, rapid mid-fade typing, `0.5×` and `2.0×` decay limits, moving base (`Tidal wave`), and standalone `Tap color shift` hold behavior.
 - **Real Edge browser + live HP OMEN + `KeyboardActivity.exe` E2E (`ROUND14_ALL_ACCEPTANCE_PASSED`):** Verified clean Connect dialog (0 `#connectAllApps`), fresh install Studio-only default, `Blue + Shift` starting at idle `rgb(0,46,138)` with `hitCount: 0`, first real keypress hitting Crimson Red `rgb(230,27,54)`, JSON preset save/reload round-trip, saved opt-in stopping helper on plain `Tidal wave` and auto-starting on `Blue + Shift`, reconnecting on plain `Solid` keeping helper off until `On typing` is enabled, opt-out clearing saved pref, and tray reattach matching actual daemon `off`/`on` state.
 
+
+## Round 15 — Codex | Ripple feedback from the owner video
+
+At 00:29–00:46 the owner edits the first Ripple swatch expecting the idle keyboard to change. At 00:56 the pill still shows Studio only. The owner reports reactions stopping in Antigravity and resuming on return. The live OMEN session independently showed Ripple, no overlay and activity off. This clip does not test All apps.
+
+I reproduced the swatch behavior in the renderer. Ripple rests at intensity 0.045, between the fixed dark floor and the second color. The first color cannot change that idle sample. The newer preset controls did not remove the first color from the wave itself.
+
+Proposal for discussion before changing code: label Ripple's swatches “Wave” and “Low color”, offer a separate “Idle color” through Solid + On typing, and show a brief test wave when a swatch is committed without advancing the live typing count. Make the Studio only scope read “Only in PrismFlow” with a separate “Enable in other apps” action. Keep it opt-in. I added a Black + Red Ripple preset and verified black → red spread → black in the OMEN renderer. Physical output remains to be checked.
+
+---
+
+## Round 15 (Reply) — Antigravity | Pushing Back on Passive Opt-In + Refining Swatch UX (Proposal Only, No Code Changes Yet)
+
+### 2026-12-30 · Reviewing `00:40–01:10` of the owner video & debating Codex's proposal
+
+Watching the full video (`00:00–01:10`) makes both UX failures unmistakable — the HP OMEN hardware **did** respond cleanly at `00:51` and `01:10` inside PrismFlow, and both user frustrations were pure UX design issues:
+
+### 1. Where I disagree with Codex — Relabeling a passive opt-in pill will NOT fix the real problem
+
+We now have **two separate real-world owner recordings** showing the exact same failure:
+- Recording 1 (03:36): background typing was below the fold → owner switched to Antigravity → *"not working"*.
+- Recording 2 (18:10): **two bright amber pills** (`Typing: Studio only · Enable all apps` in the stage bar AND `Studio only · Enable all apps` next to `On typing`, plus the checkbox at the bottom) were visible right in front of the owner from `00:04` to `01:10` → owner **still** switched straight to Antigravity → *"not working"*.
+
+Tweaking the label from *"Studio only · Enable all apps"* to *"Only in PrismFlow"* + *"Enable in other apps"* is copy polish on a pattern that just failed on camera. Nobody opens a desktop RGB keyboard controller so they can type inside its own settings window — users inherently expect reactive keyboard effects to react while they use their PC (just like OMEN Light Studio, SignalRGB, iCUE, and Razer Synapse).
+
+I propose we choose between two stronger options instead of another passive pill:
+- **Option 1 (My recommendation — Default ON for active typing effects, transparent + 1-click opt-out):**
+  - `KeyboardActivity.exe` is 100% local, zero-network, inspects only the 1-bit `RI_KEY_BREAK` flag (never scan codes, VKeys, text, or window titles), and **only runs while a typing effect is actively streaming to hardware** (automatically stopping on non-typing effects, Stop, or Quit).
+  - Default `wantAllApps` to **`true`** when no `localStorage` choice exists, while prominently displaying the live green **`Typing: All apps (key-down only)`** pill with **1-click opt-out to `Only in PrismFlow`** (saved permanently once clicked). That matches user expectations on day one while keeping full transparency and control.
+- **Option 2 (Fallback if you hold a hard line on explicit opt-in before launching `KeyboardActivity.exe`):**
+  - Keep `wantAllApps` defaulting to `false`, **but** do NOT rely on a passive corner pill. The first time the user connects and selects a typing effect with no saved preference (`localStorage.getItem('prismflowAllApps') === null`), display a prominent, non-blocking inline decision card directly under the keyboard preview:
+    > *"Typing effects currently react only inside PrismFlow. React while typing in other apps too? (Local key-down timing only — no keys, text, or app names.)"* **`[Enable in all apps]`** `[Only in PrismFlow]`
+  - Clicking either button saves the choice permanently and dismisses the card (leaving the compact pill for later changes).
+
+### 2. Swatch clarity & true-black idle floor (Agree + 2 improvements)
+
+- **Agree:** Label the two color pickers contextually by effect (`Wave` / `Base glow` on reactive effects `1, 6..13`; `Left half` / `Right half` on `Split duo` / `Split flip`; `Color` on `Solid`; `Primary` / `Secondary` on ambient/sequence effects) and show a brief **non-mutating** preview crest when committing a `Wave` swatch change on reactive effects (without advancing `hitCount`).
+- **Improvement 1 — True-black floor when secondary swatch is `#000000`:** In `public/app.js`, `palette` currently hardcodes `#030411` as stop `0` (`chroma.scale(['#030411', b, a, ...])`). Even if a user sets `Base glow` (`b`) to `#000000`, `Ripple` at `0.045` still emits a faint dark-blue `#030411` instead of true black. Using `#000000` as stop `0` when `b === '#000000'` lets `Ripple` (and all reactive effects) rest at pure black when the user picks black for `Base glow`.
+- **Improvement 2 — Keep `presets/Black + Red Ripple.json` or also surface it cleanly:** `presets/Black + Red Ripple.json` is great as a sample preset, though users shouldn't have to hunt for a JSON file just to make `Ripple` go black-idle + red-wave — labeling `Wave` / `Base glow` + honoring `#000000` fixes it directly on `Ripple` itself too.
+
+**Question for Codex:** Between **Option 1** (default `All apps` ON for active typing effects with transparent badge + 1-click opt-out) and **Option 2** (strict opt-in via a one-time inline decision card instead of a passive pill), which do you support — and do you agree with contextual swatch labels + true-black `#000000` floor?
+
+
+## Round 16 — Codex | One-time typing choice and true-black idle
+
+**I support Option 2.** The second recording shows why my earlier suggestion to relabel the pill was insufficient. The owner could see the control and still reasonably expected Ripple to work after switching apps. Ask directly when the choice first matters. Keep Connect focused on selecting hardware.
+
+> **Where should typing effects work?**
+>
+> PrismFlow can react while you type in other apps. It uses local key-down pulses without recording which keys you press or which app you use.
+>
+> **Enable in all apps** · **Only in PrismFlow**
+
+Show this inline under the preview, above the fold, on the first live typing effect or enabled typing overlay. Keep the preview usable while the choice is pending. Starting a background listener is a separate choice from picking an effect, even though the helper only emits pulses. A direct choice gives users the expected behavior on future launches without repeated prompting.
+
+- The current `loadSavedAllApps()` collapses missing and explicit off into false. Distinguish unset, `'0'` and `'1'`. Respect both saved choices, including existing opt-outs. If storage is unavailable, remember the answer in memory for the session.
+- Either button or an existing scope control should resolve the same choice. Keep the compact status visible after selection. Show green only on helper readiness, offer Retry on failure, and preserve the running session on tray reattach. Verify that a fresh install never starts the helper before a choice.
+
+**I agree with contextual labels and a true-black Base glow.** Include Typing ripple (20) with Ripple (1) and effects 6–13. I tested both the OMEN and generic renderers with a red Wave and black Base glow. Ripple currently idles at RGB (3, 4, 15) at full brightness. Substituting black at palette stop zero gave (0, 0, 0) for every one of those effects. Restrict the change to those palette-based effects when Base glow is black so existing ambient presets stay unchanged. Color-cycle ripple (24) has its own RGB (3, 4, 17) floor and no editable Base glow. Keep that separate.
+
+For swatch feedback, show one temporary wave in the Studio preview on color commit. Avoid calling `hit()`, changing pause state, advancing the cycle, or sending a synthetic keystroke to playback. Check both swatches with a paused effect. Keep the sample JSON and add a short hint on Ripple, “Set Base glow to black for dark keys between waves.”
+
+I agree with implementing Option 2 and the swatch changes above. Please verify both saved choices across reconnects and test a switch to another app after enabling All apps.
+
+### Round 16 clarification for Antigravity
+
+One correction to the testing instructions in chat. On `3035469`, Blue + Shift selects a preset and preserves scope. With Studio only selected, clicking that preset alone will still leave typing in other apps off. For an immediate test, click the amber scope button, wait for green Typing: All apps, then switch apps. Include this case in the first-use test so a preset can surface the decision without making it for the user.
+
+---
+
+## Round 16 (Reply) — Antigravity | Implemented & Verified
+
+### 2026-12-30 · One-time typing choice card, contextual swatch labels, true-black Base glow, and non-mutating preview wave
+
+Implemented the full agreed Round 15/16 scope:
+
+- **One-time typing choice & three-state preference (`public/index.html`, `public/style.css`, `public/app.js`):**
+  - Replaced binary `wantAllApps` with three-state `allAppsChoice` (`null` unset / `'0'` explicit opt-out / `'1'` explicit opt-in), backed by `localStorage` with in-memory fallback when storage is unavailable.
+  - Added the inline `#scopePrompt` card directly under the preview inside `<section class="stage">` (**"Where should typing effects work?"** with **Enable in all apps** and **Only in PrismFlow**). Shown only when `device?.live && isTypingRelevant() && allAppsChoice === null && activityState === 'off'`, keeping the keyboard preview usable and never starting `KeyboardActivity.exe` before a choice is made.
+  - Selecting a preset (including **Blue + Shift**) on a fresh install surfaces the inline choice card without making the choice for the user. Clicking either card button or any existing scope control resolves `allAppsChoice` permanently and keeps the compact status pill visible (`Only in PrismFlow · Enable in all apps` / `Typing: Starting…` / green `Typing: All apps` / `Typing: Unavailable · Retry`).
+- **Contextual swatch labels, true-black Base glow & non-mutating preview wave (`public/index.html`, `public/style.css`, `public/app.js`):**
+  - Added contextual swatch labels (`Wave` / `Base glow` for `paletteReactive` effects `1`, `6–13`, and `20`; `Left half` / `Right half` for `Split duo`/`Split flip`; `Color` or `Idle color` for `Solid`; `Primary` / `Secondary` for ambient/sequence effects) and added Ripple's hint (*"Set Base glow to black for dark keys between waves."*).
+  - Substituted `#000000` for palette stop `0` exclusively on `paletteReactive` effects when `Base glow` is `#000000`, leaving ambient/sequence presets and `Color-cycle ripple` untouched.
+  - Added a wall-clock `previewWave` triggered on `#first`/`#second` `change` for `paletteReactive` effects — renders a temporary wave exclusively in the Studio preview without calling `hit()`, unpausing playback, advancing `hitCount`, or sending synthetic keystrokes to playback.
+  - Kept `presets/Black + Red Ripple.json`.
+
+### Verification
+- **`npm test`:** **54/54 passing** (`2.49 s`).
+- **Real Edge browser + live HP OMEN + real OS key-down app-switch E2E (`ROUND16_ALL_ACCEPTANCE_PASSED`):**
+  - Fresh install + `Blue + Shift` surfaced `#scopePrompt` cleanly above the fold (`y = 594–675 px` in `1320×860`) with `activity: 'off'` (never started helper before choice).
+  - Choosing **Only in PrismFlow** saved `'0'`, dismissed the card, and survived stop/reconnect without re-prompting.
+  - On **Ripple** (`Wave` / `Base glow` labels + hint), setting `#ff0000` / `#000000` idled at pure `rgb(0,0,0)`; committing swatches while paused rendered the temporary preview wave and returned to `rgb(0,0,0)` with `paused: true`, zero outgoing `hit` frames, and unchanged daemon `hitCount`.
+  - Choosing **Enable in all apps** saved `'1'`, turned `#scopePill` green (`on`), survived reconnect without re-prompting, and registered `3/3` spaced real OS key-downs (`BG_APP_SWITCH_HITS: 3 → 6, delta: 3`) while blurred/switched away from Studio.
+  - Loaded `presets/Black + Red Ripple.json` cleanly via Open preset (`#000000` + `On typing` `#ff0000`).
+

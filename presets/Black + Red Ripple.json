@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "id": 5,
+  "a": "#000000",
+  "b": "#000000",
+  "speed": 100,
+  "brightness": 85,
+  "overlay": {
+    "enabled": true,
+    "effect": 20,
+    "color": "#ff0000",
+    "strength": 100,
+    "blend": "alpha",
+    "decay": 100
+  }
+}
