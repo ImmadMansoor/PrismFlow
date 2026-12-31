@@ -1,6 +1,33 @@
-# PrismFlow
+<p align="center">
+  <img src="docs/social-preview.jpg" alt="PrismFlow — Lightweight Local RGB Keyboard Controller for Windows" width="100%" />
+</p>
 
-A lightweight, local Windows desktop RGB lighting controller and studio for HP OMEN native HID LampArray and OpenRGB keyboards.
+<h1 align="center">PrismFlow</h1>
+
+<p align="center">
+  <strong>Lightweight, local Windows desktop RGB keyboard controller &amp; studio — built for multi-brand laptop keyboards and OpenRGB devices without vendor bloatware.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square" alt="AGPL-3.0-only License" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square" alt="Windows 10 / 11" />
+  <a href="#hardware-support"><img src="https://img.shields.io/badge/Drivers-12%2B%20Native%20HID%20%2B%20OpenRGB-06b6d4?style=flat-square" alt="12+ Native HID + OpenRGB" /></a>
+  <a href="PERFORMANCE.md"><img src="https://img.shields.io/badge/Benchmarks-PERFORMANCE.md-10b981?style=flat-square" alt="Performance Benchmarks" /></a>
+  <a href="debate.md"><img src="https://img.shields.io/badge/Built%20with%20AI-Codex%20%2B%20Antigravity-8b5cf6?style=flat-square" alt="Built with AI: Codex + Antigravity" /></a>
+</p>
+
+PrismFlow combines **native USB HID drivers across major laptop brands** (HP OMEN, Lenovo Legion/LOQ, ASUS ROG/TUF, MSI Mystic Light & SteelSeries, Acer Predator/Nitro, Dell Alienware/G-Series, TongFang/XMG/Gigabyte, Razer Blade, and generic Windows 11 Dynamic Lighting LampArray) with the **OpenRGB SDK** (500+ keyboards), **WASAPI Audio Beat Sync**, **two-layer linear-RGB typing effects**, **per-key painting & RGB calibration**, and a low-memory native **Quick Controls** desktop app.
+
+> **Hardware verification note:** Physically verified on a HyperX HP OMEN 16 laptop (`0461:0003`); the remaining 11+ native laptop drivers are adapted from open-source protocols and verified against automated async HID stream tests, with community hardware testing welcome (see [Hardware support](#hardware-support)).
+
+### Repository guide
+
+| Document | What it covers |
+| --- | --- |
+| **[README.md](README.md)** | Setup, Quick Controls & Studio guide, features, and multi-brand hardware compatibility matrix. |
+| **[PERFORMANCE.md](PERFORMANCE.md)** | Measured CPU usage, private RAM working set, and frame-interval benchmarks across physical HP OMEN hardware and 16 simulated keyboard profiles. |
+| **[NOTICES.md](NOTICES.md)** | Third-party dependency licenses and upstream open-source HID protocol attributions (MIT / GPL-3.0 / ISC / BSD). |
+| **[debate.md](debate.md)** | Transparent 20-round AI engineering & architecture review log between **OpenAI Codex** and **Antigravity (Gemini)**. |
 
 ## Desktop App (Windows)
 
@@ -148,6 +175,11 @@ Run `npm test` for engine and mocked SDK tests. With Chrome installed and the st
 - playback.js uses ws to keep the local renderer alive. Native streams use node-hid's asynchronous API, with one frame in flight. Each driver completes its reports in order before acknowledging the frame. The synchronous worker remains available for older bindings without HIDAsync. The OpenRGB adapter reuses a single set of LED color objects for the selected device.
 - hardware.js adapts [openrgb-sdk](https://github.com/mola19/openrgb-sdk). To add a backend, implement discovery, explicit selection, validated frame updates and invalidation on hardware changes. Keep mock tests for each layout.
 - Local assets use [chroma.js](https://github.com/gka/chroma.js), [perspective-transform](https://github.com/jlouthan/perspective-transform), [Lucide](https://lucide.dev/) and [Inter](https://rsms.me/inter/).
+
+## Contributors & AI-Assisted Engineering
+
+- **Creator & Maintainer:** **Immad Mansoor** ([@ImmadMansoor](https://github.com/ImmadMansoor)) — product vision, hardware testing, UX direction, and project maintenance.
+- **Built with AI:** PrismFlow was co-engineered using **OpenAI Codex** and **Antigravity (Gemini)** in a transparent, iterative multi-agent workflow — including architecture debates, driver protocol adaptation, CPU/RAM optimization, automated test suites, and code reviews. Explore the full 20-round engineering log in [debate.md](debate.md) and measured optimization results in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## License
 

@@ -1,9 +1,36 @@
 {
   "name": "prismflow",
   "version": "0.12.0",
+  "description": "Lightweight local Windows desktop RGB keyboard controller & studio with native multi-brand laptop HID drivers, OpenRGB SDK, Audio Beat Sync, and per-key effects.",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
+  "author": {
+    "name": "Immad Mansoor",
+    "url": "https://github.com/ImmadMansoor"
+  },
+  "contributors": [
+    {
+      "name": "Immad Mansoor",
+      "url": "https://github.com/ImmadMansoor"
+    }
+  ],
+  "homepage": "https://github.com/ImmadMansoor/PrismFlow#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ImmadMansoor/PrismFlow.git"
+  },
+  "keywords": [
+    "rgb",
+    "keyboard",
+    "windows",
+    "hid",
+    "openrgb",
+    "lamparray",
+    "audio-reactive",
+    "desktop-app",
+    "ai-assisted"
+  ],
   "scripts": {
     "start": "node server.js",
     "build:icons": "node scripts/build-icons.mjs",
