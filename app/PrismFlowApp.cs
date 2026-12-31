@@ -4,7 +4,6 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
@@ -31,6 +30,9 @@ public sealed class PrismFlowApp : ApplicationContext {
     readonly SynchronizationContext uiContext;
     readonly EventWaitHandle wakeEvent;
 
+    QuickWindow quick;
+    bool compact;
+    bool polling;
     Process daemonProcess;
     bool ownsDaemon;
     bool exiting;
@@ -58,8 +60,6 @@ public sealed class PrismFlowApp : ApplicationContext {
     static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")]
     static extern IntPtr PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")]
-    static extern bool DestroyIcon(IntPtr handle);
 
     const string AppWindowTitle = "PrismFlow \u00B7 Lighting studio";
     const int SW_RESTORE = 9;
@@ -100,7 +100,7 @@ public sealed class PrismFlowApp : ApplicationContext {
         menu.Items.Add(quitItem);
 
         tray = new NotifyIcon {
-            Icon = CreateBrandIcon(),
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
             Text = "PrismFlow · RGB Lighting Controller",
             ContextMenuStrip = menu,
             Visible = true
@@ -113,47 +113,6 @@ public sealed class PrismFlowApp : ApplicationContext {
         StartWakeListener();
         var init = InitializeAsync();
         if (init == null) return;
-    }
-
-    static Icon CreateBrandIcon() {
-        using (var bmp = new Bitmap(32, 32))
-        using (var g = Graphics.FromImage(bmp)) {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            using (var bg = new SolidBrush(Color.FromArgb(16, 18, 30)))
-            using (var border = new Pen(Color.FromArgb(95, 92, 165), 1.5f)) {
-                var path = RoundedRect(new Rectangle(1, 1, 29, 29), 7);
-                g.FillPath(bg, path);
-                g.DrawPath(border, path);
-                path.Dispose();
-            }
-            DrawWave(g, Color.FromArgb(100, 236, 252), 11f);
-            DrawWave(g, Color.FromArgb(105, 153, 255), 16.5f);
-            DrawWave(g, Color.FromArgb(170, 134, 255), 22f);
-            IntPtr hIcon = bmp.GetHicon();
-            Icon cloned = (Icon)Icon.FromHandle(hIcon).Clone();
-            DestroyIcon(hIcon);
-            return cloned;
-        }
-    }
-
-    static void DrawWave(Graphics g, Color color, float y) {
-        using (var pen = new Pen(color, 2.7f)) {
-            pen.StartCap = LineCap.Round;
-            pen.EndCap = LineCap.Round;
-            g.DrawBezier(pen, 5f, y + 2f, 11f, y - 6f, 19f, y + 6f, 27f, y - 2f);
-        }
-    }
-
-    static GraphicsPath RoundedRect(Rectangle b, int r) {
-        int d = r * 2;
-        var path = new GraphicsPath();
-        path.AddArc(b.X, b.Y, d, d, 180, 90);
-        path.AddArc(b.Right - d, b.Y, d, d, 270, 90);
-        path.AddArc(b.Right - d, b.Bottom - d, d, d, 0, 90);
-        path.AddArc(b.X, b.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
     }
 
     void StartWakeListener() {
@@ -179,6 +138,8 @@ public sealed class PrismFlowApp : ApplicationContext {
             if (!ready) {
                 errorMessage = "PrismFlow could not start its local lighting daemon. Ensure Node.js 22+ is installed and port 5174 is free.";
             } else {
+                // Never take over the controls of an independent studio.
+                compact=ownsDaemon && !Array.Exists(Environment.GetCommandLineArgs(),arg=>arg=="--studio"||arg=="--studio-gpu");
                 OpenOrFocusWindow();
                 pollTimer.Start();
                 await PollStatusAsync();
@@ -212,7 +173,7 @@ public sealed class PrismFlowApp : ApplicationContext {
         }
         var psi = new ProcessStartInfo {
             FileName = FindNodeExecutable(),
-            Arguments = "\"" + serverPath + "\"",
+            Arguments = "--optimize-for-size \"" + serverPath + "\"",
             WorkingDirectory = rootDir,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -294,6 +255,17 @@ public sealed class PrismFlowApp : ApplicationContext {
 
     void OpenOrFocusWindow() {
         if (exiting) return;
+        if(compact){
+            if(quick==null)quick=new QuickWindow(http,tray.Icon,OpenStudio,QuitAsync);
+            if(!quick.InStudio){
+                quick.Restore();
+                return;
+            }
+        }
+        OpenStudio();
+    }
+
+    void OpenStudio() {
         IntPtr existing = FindAppWindow();
         if (existing != IntPtr.Zero) {
             ShowWindow(existing, SW_RESTORE);
@@ -304,12 +276,15 @@ public sealed class PrismFlowApp : ApplicationContext {
         windowWasSeen = false;
         string host = FindBrowserHost();
         if (host != null) {
+            // Studio has a single local page. Avoid a spare renderer and favor
+            // a smaller JS heap in this dedicated browser profile only.
+            bool accelerated = Array.Exists(Environment.GetCommandLineArgs(), arg => arg == "--studio-gpu");
             var psi = new ProcessStartInfo {
                 FileName = host,
                 Arguments = string.Format(
-                    "--app={0}/ --user-data-dir=\"{1}\" --window-size=1320,860 --no-first-run --no-default-browser-check",
+                    "--app={0}/ --user-data-dir=\"{1}\" --window-size=1320,860 --no-first-run --no-default-browser-check --disable-background-mode",
                     BaseUrl, profileDir
-                ),
+                ) + (accelerated ? "" : " --disable-gpu --disable-features=SpareRendererForSitePerProcess --js-flags=--optimize-for-size"),
                 UseShellExecute = false
             };
             Process.Start(psi);
@@ -330,7 +305,8 @@ public sealed class PrismFlowApp : ApplicationContext {
     }
 
     async Task PollStatusAsync() {
-        if (exiting) return;
+        if (exiting || polling) return;
+        polling=true;
         bool daemonDied = false;
         try {
             string json = await http.GetStringAsync(BaseUrl + "/session");
@@ -358,6 +334,11 @@ public sealed class PrismFlowApp : ApplicationContext {
             persistItem.Enabled = streaming;
             persistItem.Checked = lastPersistInTray;
 
+            if(quick!=null&&!quick.InStudio){
+                quick.UpdateStatus(lastState,lastPlaying,lastPersistInTray);
+                if(quick.InTray&&!busy)await QuitAsync();
+                return;
+            }
             IntPtr hwnd = FindAppWindow();
             if (hwnd != IntPtr.Zero) {
                 windowWasSeen = true;
@@ -380,7 +361,7 @@ public sealed class PrismFlowApp : ApplicationContext {
             if (ownsDaemon && daemonProcess != null && daemonProcess.HasExited) {
                 daemonDied = true;
             }
-        }
+        } finally { polling=false; }
         if (daemonDied) {
             await QuitAsync();
         }
@@ -388,7 +369,9 @@ public sealed class PrismFlowApp : ApplicationContext {
 
     async Task PostJsonAsync(string path, string body) {
         using (var content = new StringContent(body, Encoding.UTF8, "application/json")) {
-            await http.PostAsync(BaseUrl + path, content);
+            using (var response = await http.PostAsync(BaseUrl + path, content)) {
+                response.EnsureSuccessStatusCode();
+            }
         }
     }
 
@@ -421,19 +404,25 @@ public sealed class PrismFlowApp : ApplicationContext {
         exiting = true;
         pollTimer.Stop();
         try {
-            IntPtr hwnd = FindAppWindow();
+            IntPtr hwnd = quick!=null&&!quick.InStudio?IntPtr.Zero:FindAppWindow();
             if (hwnd != IntPtr.Zero) PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         } catch { }
         try {
-            await PostJsonAsync("/shutdown", "{\"reason\":\"tray_quit\"}");
+            // Leave an independently started development server running.
+            if (ownsDaemon || lastState == "streaming" || lastState == "releasing") {
+                await PostJsonAsync(ownsDaemon ? "/shutdown" : "/session/stop", "{\"reason\":\"tray_quit\"}");
+            }
         } catch { }
         if (ownsDaemon && daemonProcess != null) {
             try {
                 if (!daemonProcess.WaitForExit(1800)) daemonProcess.Kill();
             } catch { }
         }
+        if(quick!=null)quick.Dispose();
         tray.Visible = false;
+        var icon = tray.Icon;
         tray.Dispose();
+        if (icon != null) icon.Dispose();
         http.Dispose();
         ExitThread();
     }

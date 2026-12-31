@@ -25,13 +25,16 @@ if (Test-Path $audioSrc) {
 $appSource = Join-Path $root 'app\PrismFlowApp.cs'
 if (Test-Path $appSource) {
     $appOut = Join-Path $root 'PrismFlow.exe'
+    $appIcon = Join-Path $root 'public\prismflow.ico'
     Write-Host 'Building PrismFlow.exe...'
     & $csc /nologo /optimize+ /target:winexe `
         /r:System.Windows.Forms.dll `
         /r:System.Drawing.dll `
         /r:System.Net.Http.dll `
+        /r:System.Web.Extensions.dll `
+        "/win32icon:$appIcon" `
         "/out:$appOut" `
-        "$appSource"
+        "$appSource" (Join-Path $root 'app\QuickWindow.cs')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
