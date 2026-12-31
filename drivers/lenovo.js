@@ -10,6 +10,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver,runReports} from './reports.js'
 
 export const LENOVO_VID = 0x048d
 export const LENOVO_USAGE_PAGE = 0xff89
@@ -104,24 +105,24 @@ export function openLenovo4Zone(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function write(report){
-    const written = handle.sendFeatureReport([...report])
+  function* write(report){
+    const written = yield handle.sendFeatureReport([...report])
     if(written < 33) throw Error('Incomplete Lenovo 4-zone lighting report')
   }
 
-  return {
-    send(colors){
-      write(buildLenovo4ZoneReport(colors, {effect: 0x01, speed: 0x01, brightness: 0x02}))
+  return reportDriver({
+    *send(colors){
+      yield* write(buildLenovo4ZoneReport(colors, {effect: 0x01, speed: 0x01, brightness: 0x02}))
       active = true
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3 &&
           options.fallbackColor.every(v => Number.isInteger(v) && v >= 0 && v <= 255)){
           const c = options.fallbackColor
-          write(buildLenovo4ZoneReport([c, c, c, c], {effect: 0x01, speed: 0x01, brightness: 0x02}))
+          yield* write(buildLenovo4ZoneReport([c, c, c, c], {effect: 0x01, speed: 0x01, brightness: 0x02}))
           fallbackApplied = true
         }
       }catch(e){
@@ -131,11 +132,11 @@ export function openLenovo4Zone(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 // --- 2. Lenovo Spectrum Per-Key RGB (Report 0x07, 960 bytes) ---
@@ -207,14 +208,20 @@ export function buildSpectrumAuroraBitmap(keyCodes, colors, extraKeyCodes = []){
 }
 
 function spectrumQuery(handle, req){
-  handle.sendFeatureReport([...req])
-  return Buffer.from(handle.getFeatureReport(LENOVO_SPECTRUM_REPORT_ID, LENOVO_SPECTRUM_SIZE))
+  return runReports(queryReports(handle, req))
+}
+
+function* queryReports(handle, req){
+  yield handle.sendFeatureReport(req)
+  const report = Buffer.from(yield handle.getFeatureReport(LENOVO_SPECTRUM_REPORT_ID, LENOVO_SPECTRUM_SIZE))
+  if(report[0] !== LENOVO_SPECTRUM_REPORT_ID || report[1] !== req[1]) throw Error('Unexpected Lenovo Spectrum response')
+  return report
 }
 
 export function probeLenovoSpectrum(handle){
   try{
     const compat = spectrumQuery(handle, buildSpectrumRequest(SPECTRUM_OP.COMPATIBILITY))
-    if(compat.length < 5 || compat[0] !== LENOVO_SPECTRUM_REPORT_ID || compat[1] !== SPECTRUM_OP.COMPATIBILITY || compat[4] !== 0){
+    if(compat.length < 5 || compat[4] !== 0){
       return null
     }
     const countRes = spectrumQuery(handle, buildSpectrumRequest(SPECTRUM_OP.KEY_COUNT, [7]))
@@ -228,7 +235,7 @@ export function probeLenovoSpectrum(handle){
       const page = spectrumQuery(handle, buildSpectrumRequest(SPECTRUM_OP.KEY_PAGE, [7, y]))
       for(let x = 0; x < width; x++){
         const off = 6 + x * 3
-        if(off + 3 > page.length) break
+        if(off + 3 > page.length) return null
         const keyCode = page.readUInt16LE(off + 1)
         if(keyCode > 0){
           keyCodes.push(keyCode)
@@ -236,7 +243,7 @@ export function probeLenovoSpectrum(handle){
         }
       }
     }
-    if(!keyCodes.length) return null
+    if(!keyCodes.length || 4 + 5 * keyCodes.length > LENOVO_SPECTRUM_SIZE) return null
 
     const extraKeyCodes = []
     try{
@@ -268,30 +275,32 @@ export function openLenovoSpectrum(path, hid, meta = {}){
   let profile = meta.profile || 1
   let active = false
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(!active){
         try{
-          const profRes = spectrumQuery(handle, buildSpectrumRequest(SPECTRUM_OP.PROFILE))
+          const profRes = yield* queryReports(handle, buildSpectrumRequest(SPECTRUM_OP.PROFILE))
           if(profRes.length >= 5 && profRes[4] >= 1 && profRes[4] <= 6) profile = profRes[4]
         }catch{}
-        handle.sendFeatureReport([...buildSpectrumAuroraStartStop(true, profile)])
+        yield handle.sendFeatureReport(buildSpectrumAuroraStartStop(true, profile))
         active = true
       }
       const pkt = buildSpectrumAuroraBitmap(keyCodes, colors, extraKeyCodes)
-      handle.sendFeatureReport([...pkt])
+      yield handle.sendFeatureReport(pkt)
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = !active, fallbackApplied = false, error = null
       try{
         if(active){
           if(Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
             const solid = keyCodes.map(() => options.fallbackColor)
-            handle.sendFeatureReport([...buildSpectrumAuroraBitmap(keyCodes, solid, extraKeyCodes)])
-            fallbackApplied = true
+            try{
+              yield handle.sendFeatureReport(buildSpectrumAuroraBitmap(keyCodes, solid, extraKeyCodes))
+              fallbackApplied = true
+            }catch(e){ error = e.message }
           }
-          handle.sendFeatureReport([...buildSpectrumAuroraStartStop(false, profile)])
+          yield handle.sendFeatureReport(buildSpectrumAuroraStartStop(false, profile))
           released = true
         }
       }catch(e){
@@ -301,11 +310,11 @@ export function openLenovoSpectrum(path, hid, meta = {}){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanLenovo(hid){

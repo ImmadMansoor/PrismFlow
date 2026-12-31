@@ -7,6 +7,7 @@ import {
   buildLenovo4ZoneReport,
   buildSpectrumAuroraStartStop,
   buildSpectrumAuroraBitmap,
+  probeLenovoSpectrum,
   scanLenovo,
   openLenovo4Zone,
   openLenovoSpectrum
@@ -75,7 +76,7 @@ import {
   scanGenericLampArray,
   openGenericLampArray
 } from '../drivers/lamparray.js'
-import {makeNativeRegistry} from '../drivers/registry.js'
+import {makeNativeRegistry, openNativeDriver} from '../drivers/registry.js'
 import {createSessionManager} from '../playback.js'
 
 test('Lenovo Legion 5 Pro / LOQ 4-zone matcher and 33-byte HID report', () => {
@@ -365,9 +366,59 @@ test('Generic HID LampArray skips HP OMEN and chunks multi-LED updates with Upda
   assert.deepEqual(ops.at(-1), [0x06, 0x01]) // autonomous restored
 })
 
+test('Lenovo Spectrum discards stale and truncated keymap responses', () => {
+  const probe = page => probeLenovoSpectrum({
+    sendFeatureReport(b){ this.op = b[1] },
+    getFeatureReport(){
+      if(this.op === 0xd1) return [7, this.op, 0, 0, 0]
+      if(this.op === 0xc4) return [7, this.op, 0, 0, 0, 1, 2]
+      return page
+    }
+  })
+  assert.equal(probe([7, 0xc5, 0, 0, 0, 0, 0, 1, 0]), null)
+  assert.equal(probe([7, 0xc4, 0, 0, 0, 0, 0, 1, 0, 1, 2, 0]), null)
+})
+
+test('Native output rejects partial Acer and MSI feature and data transfers', () => {
+  for(const [driver, count, short] of [
+    ['acer-ene-4zone', 4, 'feature'], ['acer-ph16-perkey', 128, 'write'],
+    ['msi-mystic', 4, 'feature'], ['msi-steelseries-perkey', msiPerKeyEntries.length, 'write']
+  ]){
+    const device = openNativeDriver({driver, path: 'mock'}, {HID: class {
+      sendFeatureReport(b){ return b.length - Number(short === 'feature') }
+      write(b){ return b.length - Number(short === 'write') }
+      close(){}
+    }})
+    assert.throws(() => device.send(Array.from({length:count}, () => [5,10,15])), /Incomplete/)
+    device.close()
+  }
+})
+
+test('Lenovo and generic LampArray still relinquish control if the final color fails', () => {
+  for(const driver of ['lenovo-spectrum', 'hid-lamparray']){
+    const ops = []
+    let fail = false
+    const device = openNativeDriver({driver, path:'mock', meta:{keyCodes:[1], lampCount:1}}, {HID: class {
+      sendFeatureReport(b){
+        if(fail && (b[0] === 4 || b[1] === 0xa1)) throw Error('fallback failed')
+        ops.push(b.slice(0,5))
+        return b.length
+      }
+      close(){}
+    }})
+    device.send([[1,2,3]])
+    fail = true
+    assert.deepEqual(device.close({fallbackColor:[9,8,7]}), {released:true, fallbackApplied:false, error:'fallback failed'})
+    if(driver === 'lenovo-spectrum') assert.equal(ops.at(-1)[4], 2)
+    else assert.deepEqual(ops.at(-1).slice(0,2), [6,1])
+  }
+})
+
 test('Unified registry scans multiple brands and streams Lenovo via session manager', async () => {
+  let enumerations = 0
   const hid = {
     devices: (vid, pid) => {
+      enumerations++
       const all = [
         {vendorId: 0x048d, productId: 0xc975, usagePage: 0xff89, usage: 0x00cc, path: 'lenovo-l5p'},
         {vendorId: 0x1770, productId: 0xff00, usagePage: 0xff00, path: 'msi-ss'}
@@ -382,6 +433,7 @@ test('Unified registry scans multiple brands and streams Lenovo via session mana
   }
   const registry = makeNativeRegistry(hid)
   const found = registry.scan()
+  assert.equal(enumerations, 1)
   assert.equal(found.length, 2)
   assert.deepEqual(found.map(d => d.driver), ['lenovo-4zone', 'msi-steelseries-3zone'])
 

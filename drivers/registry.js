@@ -11,7 +11,10 @@
 //   - Generic USB-IF HID LampArray / Windows 11 Dynamic Lighting (Usage Page 0x59)
 
 import {createRequire} from 'node:module'
+import {EventEmitter} from 'node:events'
+import {Worker} from 'node:worker_threads'
 import {makeOmen} from '../omen.js'
+import {deviceKeys} from '../public/board.js'
 import {omenPoints} from '../public/engine.js'
 import {scanLenovo, openLenovo4Zone, openLenovoSpectrum} from './lenovo.js'
 import {scanAsusAura, openAsusAura} from './asus.js'
@@ -28,7 +31,26 @@ export const OMEN_HANDOFF =
   'To return to HP OMEN Light Studio animations, open OMEN Gaming Hub → Lighting → Configure with OMEN Light Studio.'
 
 export function openNativeDriver(descriptor, provider){
-  const hid = provider || require('node-hid')
+  return bindDriver(descriptor, provider || require('node-hid'))
+}
+
+function bindDriver(descriptor, provider, opened){
+  // node-hid returns a byte count. Windows may pad reports, but a short write
+  // means the frame was incomplete and must not be acknowledged as successful.
+  const hid = {
+    HID: class {
+      constructor(path){ this.handle = opened || new provider.HID(path) }
+      check(count, expected){
+        if(count?.then) return count.then(n => this.check(n, expected))
+        if(count < expected) throw Error('Incomplete ' + descriptor.driver + ' lighting report (' + count + '/' + expected + ')')
+        return count
+      }
+      sendFeatureReport(data){ return this.check(this.handle.sendFeatureReport(data), data.length) }
+      write(data){ return this.check(this.handle.write(data), data.length) }
+      getFeatureReport(id, length){ return this.handle.getFeatureReport(id, length) }
+      close(){ return this.handle.close() }
+    }
+  }
   switch(descriptor.driver){
     case 'hp-omen':{
       const omen = makeOmen(provider)
@@ -70,6 +92,60 @@ export function openNativeDriver(descriptor, provider){
   }
 }
 
+// node-hid queues USB operations off the JS thread. Playback grants a single
+// frame at a time. A stop waits for that frame before restoring the device.
+export function nativeStream(descriptor, source = require('node-hid')){
+  if(!source.HIDAsync?.open){
+    return new Worker(new URL('../output-worker.js', import.meta.url), {workerData: descriptor})
+  }
+  const port = new EventEmitter()
+  let driver, stop, closing = false, busy = true
+
+  async function open(){
+    const handle = await source.HIDAsync.open(descriptor.path)
+    try{
+      driver = bindDriver(descriptor, source, handle)
+    }catch(error){
+      await handle.close()
+      throw error
+    }
+  }
+  async function release(failure){
+    if(closing || busy) return
+    closing = true
+    let result
+    try{
+      result = await driver?.close(failure ? {} : stop)
+    }catch(error){
+      result = {released:false, error:error.message}
+    }
+    if(stop){
+      port.emit('message', {type:'released', ok:!!result?.released,
+        fallbackApplied:!!result?.fallbackApplied, error:result?.error || failure?.message || null})
+    }else{
+      port.emit('error', failure)
+    }
+  }
+  function complete(error){
+    busy = false
+    if(error || stop) return release(error)
+    port.emit('message', {type:'ready'})
+  }
+  port.postMessage = message => {
+    if(stop) return
+    if(message.type === 'stop'){
+      stop = message
+      release()
+    }else if(!closing && !busy){
+      busy = true
+      Promise.resolve().then(() => driver.send(message.colors)).then(() => complete(), complete)
+    }
+  }
+  port.terminate = () => port.postMessage({type:'stop'})
+  open().then(() => complete(), complete)
+  return port
+}
+
 export function makeNativeRegistry(provider){
   let devices = []
   let activeHandle = null
@@ -87,13 +163,20 @@ export function makeNativeRegistry(provider){
     close()
     devices = []
     if(!provider && process.platform !== 'win32') return []
-    const hid = provider || require('node-hid')
+    const source = provider || require('node-hid')
+    // A scan is one snapshot. Re-enumerate on the next scan to pick up hot-plugged devices.
+    const list = source.devices().filter(Boolean)
+    const hid = {
+      HID: source.HID,
+      devices: (vid, pid) => vid == null ? list :
+        list.filter(d => d.vendorId === vid && (pid == null || d.productId === pid))
+    }
     const found = []
     const seenPaths = new Set()
 
     // 1. Verified HP OMEN 4-zone fast-path (preserves exact QWER/ASDF inset map).
     try{
-      const omen = makeOmen(provider)
+      const omen = makeOmen(hid)
       const o = omen.scan()
       omen.close()
       if(o){
@@ -138,6 +221,9 @@ export function makeNativeRegistry(provider){
       }catch{}
     }
 
+    for(const dev of found){
+      if(dev.layout === '0') Object.assign(dev, deviceKeys(dev.points, dev))
+    }
     devices = found
     return devices.map(publicDescriptor)
   }
@@ -155,6 +241,8 @@ export function makeNativeRegistry(provider){
       canCalibrate: Boolean(d.canCalibrate),
       canCheckZones: Boolean(d.canCheckZones),
       points: d.points,
+      keyMap: d.keyMap,
+      approximate: d.approximate,
       handoff: d.handoff
     }
   }

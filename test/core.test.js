@@ -21,6 +21,25 @@ test('video samples retain left/right color differences',()=>{
   assert.deepEqual(sampleVideo(data,2,1,tf,.75,.5,.5),[0,0,255])
 })
 const keyboard={deviceId:2,type:5,name:'Demo',leds:[{},{}],zones:[]}
+test('OpenRGB reuses its LED storage and resets it when switching devices',async()=>{
+  const snapshots=[],buffers=[]
+  const sdk=Object.assign(new EventEmitter(),{
+    connect:async()=>{},isConnected:true,disconnect(){},setCustomMode(){},
+    getAllControllerData:async()=>[keyboard,{...keyboard,deviceId:3,leds:[{}]}],
+    updateLeds(index,colors){buffers.push(colors);snapshots.push(structuredClone(colors))}
+  })
+  const bridge=makeBridge(()=>sdk)
+  const [a,b]=await bridge.scan()
+  bridge.send({id:a.id,colors:[[1,2,3],[4,5,6]]})
+  bridge.send({id:a.id,colors:[[255,0,17],[13,47,81]]})
+  bridge.send({id:b.id,colors:[[27,48,35]]})
+  assert.equal(buffers[0],buffers[1])
+  assert.notEqual(buffers[1],buffers[2])
+  assert.deepEqual(snapshots[0][0],{red:1,green:2,blue:3})
+  assert.deepEqual(snapshots[1][1],{red:13,green:47,blue:81})
+  assert.deepEqual(snapshots[2],[{red:27,green:48,blue:35}])
+  bridge.close()
+})
 test('LED order follows hardware matrix',()=>{
   assert.deepEqual(layout({...keyboard,zones:[{ledsCount:2,matrix:{keys:[[1,0]],height:1,width:2}}]}),[[.75,.5],[.25,.5]])
 })

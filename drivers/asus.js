@@ -5,6 +5,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 
 export const ASUS_VID = 0x0b05
 export const ASUS_AURA_REPORT_ID = 0x5d
@@ -183,49 +184,49 @@ export function openAsusAura(path, hid, meta = {}){
   let initialized = false
   let useStaticFallback = false
 
-  function sendFeature(buf){
-    handle.sendFeatureReport([...buf])
+  function* sendFeature(buf){
+    yield handle.sendFeatureReport(buf)
   }
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(!initialized){
         initialized = true
         try{
-          sendFeature(buildAsusInitDirect(mode))
+          yield* sendFeature(buildAsusInitDirect(mode))
         }catch{
           useStaticFallback = true
         }
       }
       if(useStaticFallback){
         const avg = colors[Math.floor(colors.length / 2)] || colors[0]
-        sendFeature(buildAsusStaticMessage(avg))
-        sendFeature(padPacket(AURA_MSG_SET, 17))
+        yield* sendFeature(buildAsusStaticMessage(avg))
+        yield* sendFeature(padPacket(AURA_MSG_SET, 17))
         return
       }
       try{
         if(mode === 'perkey' && colors.length === ASUS_PERKEY_LED_COUNT){
-          for(const pkt of buildAsusDirectPerKeyPackets(colors)) sendFeature(pkt)
+          for(const pkt of buildAsusDirectPerKeyPackets(colors)) yield* sendFeature(pkt)
         }else if(mode === '4zone' && colors.length === 4){
-          sendFeature(buildAsusDirect4Zone(colors))
+          yield* sendFeature(buildAsusDirect4Zone(colors))
         }else{
-          sendFeature(buildAsusDirectSingle(colors[0]))
+          yield* sendFeature(buildAsusDirectSingle(colors[0]))
         }
       }catch{
         useStaticFallback = true
-        sendFeature(buildAsusStaticMessage(colors[0]))
-        sendFeature(padPacket(AURA_MSG_SET, 17))
+        yield* sendFeature(buildAsusStaticMessage(colors[0]))
+        yield* sendFeature(padPacket(AURA_MSG_SET, 17))
       }
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3 &&
           options.fallbackColor.every(v => Number.isInteger(v) && v >= 0 && v <= 255)){
-          sendFeature(buildAsusStaticMessage(options.fallbackColor))
-          sendFeature(padPacket(AURA_MSG_SET, 17))
-          sendFeature(padPacket(AURA_MSG_APPLY, 17))
+          yield* sendFeature(buildAsusStaticMessage(options.fallbackColor))
+          yield* sendFeature(padPacket(AURA_MSG_SET, 17))
+          yield* sendFeature(padPacket(AURA_MSG_APPLY, 17))
           fallbackApplied = true
         }
       }catch(e){
@@ -234,11 +235,11 @@ export function openAsusAura(path, hid, meta = {}){
       }finally{
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanAsusAura(hid){

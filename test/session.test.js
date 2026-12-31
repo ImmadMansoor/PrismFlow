@@ -5,13 +5,14 @@ import {makeOmen} from '../omen.js'
 import {createSessionManager,renderer} from '../playback.js'
 import {tapShift,splitFlip,colorRipple,tapPalette,sampleCompositeOmen} from '../public/engine.js'
 
-function mockOmenDevice({failRelease=false}={}){
+function mockOmenDevice({failRelease=false,failFallback=false}={}){
   const writes=[]
   const profile={usagePage:89,usage:1,vendorId:1121,productId:3,path:'abc#HID_DEVICE_SYSTEM_VHF#test'}
   class HID{
     getFeatureReport(){const a=Buffer.alloc(51);a[0]=1;a[1]=4;a[15]=1;return a}
     sendFeatureReport(bytes){
       writes.push(bytes)
+      if(failFallback&&writes.length===3)throw Error('fallback failed')
       if(failRelease&&bytes[0]===6&&bytes[1]===1)throw Error('HID release failed')
       return bytes.length
     }
@@ -60,6 +61,12 @@ test('omen.close reports release status and optional fallback color',()=>{
   assert.deepEqual(res,{released:true,fallbackApplied:true,error:null})
   assert.deepEqual(writes.map(w=>w==='closed'?w:w[0]),[6,4,4,6,'closed'])
   assert.deepEqual([...writes[2].slice(19,22)],[20,40,60])
+
+  const partial=mockOmenDevice({failFallback:true})
+  const device=partial.omen.scan()
+  partial.omen.send({id:device.id,colors:Array(4).fill([1,2,3])})
+  assert.deepEqual(partial.omen.close({fallbackColor:[9,8,7]}),{released:true,fallbackApplied:false,error:'fallback failed'})
+  assert.deepEqual(partial.writes.at(-2).slice(0,2),[6,1])
 
   const bad=mockOmenDevice({failRelease:true})
   const d2=bad.omen.scan()
@@ -149,6 +156,34 @@ test('disconnect releases by default, persists only when persistInTray is enable
   assert.equal(last.persistInTray,true)
   await mgr2.stop({reason:'cleanup'})
   ws3.close()
+})
+
+test('switching to manual video stops audio and releases on disconnect even with tray persistence',async()=>{
+  const {omen}=mockOmenDevice()
+  const dev=omen.scan()
+  let captures=0
+  const mgr=createSessionManager({
+    omen,spawnWorker:()=>mockWorker(),
+    startAudio:()=>{captures++;return ()=>{captures--}}
+  })
+  const ws=mockWs()
+  mgr.attachClient(ws)
+  const send=msg=>ws.emit('message',JSON.stringify(msg))
+  send({id:dev.id})
+  send({type:'effect',effect:0,time:0,speed:1,playing:true,
+    palette:Array(256).fill([12,34,56]),audio:{enabled:true}})
+  send({type:'persist',enabled:true})
+  assert.equal(captures,1)
+  mgr.setPlaying(false)
+  const status=JSON.parse(ws.sent.at(-1))
+  assert.equal(status.transportChanged,true)
+  assert.equal(status.playing,false)
+  send({type:'manual',colors:Array(4).fill([0,0,0])})
+  assert.equal(captures,0)
+  ws.close()
+  assert.equal(mgr.status().state,'releasing')
+  await mgr.stop()
+  assert.equal(mgr.status().state,'released')
 })
 
 test('tray disconnect clears stale focus, isolates preview sockets, and deduplicates focus handoff',async()=>{

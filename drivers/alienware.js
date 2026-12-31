@@ -9,6 +9,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 
 export const ALIENWARE_VID = 0x187c
 export const DARFON_VID = 0x0d62
@@ -64,25 +65,25 @@ export function openAlienwareV5(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function sendFrame(colors){
-    handle.sendFeatureReport([...buildAlienwareV5Command([0x94])]) // COMMV5_reset
+  function* sendFrame(colors){
+    yield handle.sendFeatureReport(buildAlienwareV5Command([0x94])) // COMMV5_reset
     for(const pkt of buildAlienwareV5ColorPackets(colors)){
-      handle.sendFeatureReport([...pkt])
+      yield handle.sendFeatureReport(pkt)
     }
-    handle.sendFeatureReport([...buildAlienwareV5Command([0x8c, 0x13])]) // COMMV5_loop
-    handle.sendFeatureReport([...buildAlienwareV5Command([0x8b, 0x01, 0xff])]) // COMMV5_update
+    yield handle.sendFeatureReport(buildAlienwareV5Command([0x8c, 0x13])) // COMMV5_loop
+    yield handle.sendFeatureReport(buildAlienwareV5Command([0x8b, 0x01, 0xff])) // COMMV5_update
     active = true
   }
 
-  return {
+  return reportDriver({
     send: sendFrame,
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
           const c = options.fallbackColor
-          sendFrame([c, c, c, c])
+          yield* sendFrame([c, c, c, c])
           fallbackApplied = true
         }
       }catch(e){
@@ -92,11 +93,11 @@ export function openAlienwareV5(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 // --- AlienFX v4 (Alienware 0x187C, 34-byte Output Report) ---
@@ -138,26 +139,26 @@ export function openAlienwareV4(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function sendFrame(colors){
+  function* sendFrame(colors){
     if(!Array.isArray(colors) || colors.length !== 4) throw Error('Invalid AlienFX v4 4-zone frame')
-    handle.write([...buildAlienwareV4Control(4)]) // remove active
-    handle.write([...buildAlienwareV4Control(1)]) // start new
+    yield handle.write(buildAlienwareV4Control(4)) // remove active
+    yield handle.write(buildAlienwareV4Control(1)) // start new
     for(let z = 0; z < 4; z++){
-      handle.write([...buildAlienwareV4SetOneColor(colors[z], [z])])
+      yield handle.write(buildAlienwareV4SetOneColor(colors[z], [z]))
     }
-    handle.write([...buildAlienwareV4Control(3)]) // finish and play
+    yield handle.write(buildAlienwareV4Control(3)) // finish and play
     active = true
   }
 
-  return {
+  return reportDriver({
     send: sendFrame,
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
           const c = options.fallbackColor
-          sendFrame([c, c, c, c])
+          yield* sendFrame([c, c, c, c])
           fallbackApplied = true
         }
       }catch(e){
@@ -167,11 +168,11 @@ export function openAlienwareV4(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanAlienware(hid){

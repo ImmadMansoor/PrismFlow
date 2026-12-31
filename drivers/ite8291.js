@@ -7,6 +7,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 
 export const ITE8291_VID = 0x048d
 export const ITE8291_PIDS = new Set([0x6004, 0x6006, 0x6008, 0x600b, 0xce00])
@@ -74,30 +75,30 @@ export function openIte8291(path, hid){
   let handle = new hid.HID(path)
   let initialized = false
 
-  function writeFrame(colors){
+  function* writeFrame(colors){
     if(!Array.isArray(colors) || colors.length !== ITE8291_LEDS){
       throw Error('Invalid ITE8291 per-key frame')
     }
     if(!initialized){
-      handle.sendFeatureReport([...buildIte8291UserMode(50, false)])
+      yield handle.sendFeatureReport(buildIte8291UserMode(50, false))
       initialized = true
     }
     for(let row = 0; row < ITE8291_ROWS; row++){
-      handle.sendFeatureReport([...buildIte8291RowIndex(row)])
+      yield handle.sendFeatureReport(buildIte8291RowIndex(row))
       const slice = colors.slice(row * ITE8291_COLS, (row + 1) * ITE8291_COLS)
-      handle.write([...buildIte8291RowBuffer(slice)])
+      yield handle.write(buildIte8291RowBuffer(slice))
     }
   }
 
-  return {
+  return reportDriver({
     send: writeFrame,
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(initialized && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
           const solid = Array.from({length: ITE8291_LEDS}, () => options.fallbackColor)
-          writeFrame(solid)
+          yield* writeFrame(solid)
           fallbackApplied = true
         }
       }catch(e){
@@ -107,11 +108,11 @@ export function openIte8291(path, hid){
         initialized = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanIte8291(hid){

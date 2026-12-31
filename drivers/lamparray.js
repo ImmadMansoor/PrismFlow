@@ -4,6 +4,7 @@
 // Acer, SteelSeries, Corsair, and Microsoft Surface hardware.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 import {matches as matchesHpOmen} from '../omen.js'
 
 export const LAMPARRAY_USAGE_PAGE = 0x59
@@ -107,30 +108,30 @@ export function openGenericLampArray(path, hid, meta = {}){
   const lampCount = meta.lampCount || 4
   const maxChannel = meta.maxChannel || 255
 
-  function setAutonomous(auto){
+  function* setAutonomous(auto){
     const ctrl = buildLampControlReport(auto)
     try{
-      handle.sendFeatureReport([...ctrl])
+      yield handle.sendFeatureReport([...ctrl])
     }catch{
       // Some LampArray descriptors pad report 6 to 51 bytes.
       const padded = Buffer.alloc(51)
       ctrl.copy(padded)
-      handle.sendFeatureReport([...padded])
+      yield handle.sendFeatureReport(padded)
     }
   }
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(colors.length !== lampCount) throw Error('Invalid LampArray frame size')
       if(!active){
-        setAutonomous(false)
+        yield* setAutonomous(false)
         active = true
       }
       for(const pkt of buildLampMultiUpdateReports(colors, {maxChannel})){
-        handle.sendFeatureReport([...pkt])
+        yield handle.sendFeatureReport(pkt)
       }
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = !active, fallbackApplied = false, error = null
       try{
@@ -138,12 +139,14 @@ export function openGenericLampArray(path, hid, meta = {}){
           if(Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3 &&
             options.fallbackColor.every(v => Number.isInteger(v) && v >= 0 && v <= 255)){
             const solid = Array.from({length: lampCount}, () => options.fallbackColor)
-            for(const pkt of buildLampMultiUpdateReports(solid, {maxChannel})){
-              handle.sendFeatureReport([...pkt])
-            }
-            fallbackApplied = true
+            try{
+              for(const pkt of buildLampMultiUpdateReports(solid, {maxChannel})){
+                yield handle.sendFeatureReport(pkt)
+              }
+              fallbackApplied = true
+            }catch(e){ error = e.message }
           }
-          setAutonomous(true)
+          yield* setAutonomous(true)
           released = true
         }
       }catch(e){
@@ -153,11 +156,11 @@ export function openGenericLampArray(path, hid, meta = {}){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanGenericLampArray(hid){
@@ -176,7 +179,7 @@ export function scanGenericLampArray(hid){
       const points = readLampPoints(handle, attrs)
       const label = [d.manufacturer, d.product].filter(Boolean).join(' ').trim() ||
         `HID LampArray (${d.vendorId.toString(16).toUpperCase().padStart(4, '0')}:${d.productId.toString(16).toUpperCase().padStart(4, '0')})`
-      const layout = attrs.lampCount === 1 ? '1' : attrs.lampCount <= 4 ? String(attrs.lampCount) : '0'
+      const layout = attrs.lampCount <= 8 ? String(attrs.lampCount) : '0'
       out.push({
         id: randomUUID(),
         driver: 'hid-lamparray',

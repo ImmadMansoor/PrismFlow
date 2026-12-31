@@ -7,6 +7,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 
 export const ACER_ENE_VID = 0x0cf2
 export const ACER_ENE_PID = 0x5130
@@ -70,20 +71,20 @@ export function openAcerEne(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(!Array.isArray(colors) || colors.length !== 4) throw Error('Invalid Acer ENE frame')
       for(let z = 0; z < 4; z++){
-        handle.sendFeatureReport([...buildAcerEneStaticReport(1 << z, colors[z], 100)])
+        yield handle.sendFeatureReport(buildAcerEneStaticReport(1 << z, colors[z], 100))
       }
       active = true
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
-          handle.sendFeatureReport([...buildAcerEneStaticReport(0x0f, options.fallbackColor, 100)])
+          yield handle.sendFeatureReport(buildAcerEneStaticReport(0x0f, options.fallbackColor, 100))
           fallbackApplied = true
         }
       }catch(e){
@@ -93,11 +94,11 @@ export function openAcerEne(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 // --- Acer Predator Helios 16/18 Chicony Per-Key (04F2:0117 / 011A / 0119) ---
@@ -142,29 +143,29 @@ export function openAcerPh16(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function sendFeature(pkt){
-    handle.sendFeatureReport([0x00, ...pkt])
+  function* sendFeature(pkt){
+    yield handle.sendFeatureReport([0x00, ...pkt])
   }
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       const chunks = buildPh16FrameChunks(colors)
-      sendFeature(PH16_QUERY)
-      try{ handle.getFeatureReport(0x00, 9) }catch{}
-      sendFeature(PH16_BEGIN_FRAME)
-      for(const chunk of chunks) handle.write([...chunk])
-      sendFeature(buildPh16Packet(0x08, 0x02, 0x33, 0x05, 50, 0x08, 0x01))
+      yield* sendFeature(PH16_QUERY)
+      try{ yield handle.getFeatureReport(0x00, 9) }catch{}
+      yield* sendFeature(PH16_BEGIN_FRAME)
+      for(const chunk of chunks) yield handle.write(chunk)
+      yield* sendFeature(buildPh16Packet(0x08, 0x02, 0x33, 0x05, 50, 0x08, 0x01))
       active = true
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
           const [r, g, b] = options.fallbackColor
-          sendFeature(PH16_BEGIN_EFFECT)
-          sendFeature(buildPh16Packet(0x14, 0, 0, r, g, b, 0))
-          sendFeature(buildPh16Packet(0x08, 0x02, 0x01, 7, 50, 0x01, 0x01))
+          yield* sendFeature(PH16_BEGIN_EFFECT)
+          yield* sendFeature(buildPh16Packet(0x14, 0, 0, r, g, b, 0))
+          yield* sendFeature(buildPh16Packet(0x08, 0x02, 0x01, 7, 50, 0x01, 0x01))
           fallbackApplied = true
         }
       }catch(e){
@@ -174,11 +175,11 @@ export function openAcerPh16(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanAcer(hid){

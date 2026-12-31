@@ -1,3 +1,4 @@
+import {deviceKeys} from './public/board.js'
 import {Client} from 'openrgb-sdk'
 import {randomUUID} from 'node:crypto'
 
@@ -18,12 +19,13 @@ export function layout(device) {
 }
 
 export function makeBridge(create=()=>new Client('PrismFlow',6742,'127.0.0.1')){
-  let client, devices=[], active
+  let client, devices=[], active, output
   function close(){
     const old=client
     client=null
     devices=[]
     active=null
+    output=null
     old?.disconnect()
   }
   async function scan(){
@@ -39,7 +41,11 @@ export function makeBridge(create=()=>new Client('PrismFlow',6742,'127.0.0.1')){
       ])
       if(client!==sdk) throw Error('Disconnected')
       devices=found.filter(d=>d.type===5 && d.leds.length && d.leds.length<=2048)
-        .map(d=>({id:randomUUID(),index:d.deviceId,name:d.name,points:layout(d)}))
+        .map(d=>{
+          const points=layout(d)
+          const mapping=points.length>8?deviceKeys(points,{names:d.leds.map(led=>led.name)}):{}
+          return {id:randomUUID(),index:d.deviceId,name:d.name,points,...mapping}
+        })
       return devices.map(({index,...info})=>info)
     }catch{
       invalidate()
@@ -52,9 +58,17 @@ export function makeBridge(create=()=>new Client('PrismFlow',6742,'127.0.0.1')){
     if(!Array.isArray(colors)||colors.length!==d.points.length||
       !colors.every(c=>Array.isArray(c)&&c.length===3&&c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)))
       throw Error('Invalid LED frame')
-    if(active!==id) client.setCustomMode(d.index)
-    active=id
-    client.updateLeds(d.index,colors.map(([red,green,blue])=>({red,green,blue})))
+    if(active!==id){
+      client.setCustomMode(d.index)
+      active=id
+      output=Array.from({length:colors.length},()=>({red:0,green:0,blue:0}))
+    }
+    // The SDK serializes synchronously. Reuse one set of LED objects.
+    for(let i=0;i<colors.length;i++){
+      const pixel=output[i],rgb=colors[i]
+      pixel.red=rgb[0];pixel.green=rgb[1];pixel.blue=rgb[2]
+    }
+    client.updateLeds(d.index,output)
   }
   function owns(id){
     return Boolean(client?.isConnected&&devices.some(d=>d.id===id))
@@ -62,7 +76,7 @@ export function makeBridge(create=()=>new Client('PrismFlow',6742,'127.0.0.1')){
   function info(id){
     const d=devices.find(item=>item.id===id)
     if(!d)throw Error('Keyboard disconnected. Scan again.')
-    return {id:d.id,name:d.name,points:d.points}
+    return {id:d.id,name:d.name,points:d.points,keyMap:d.keyMap,approximate:d.approximate}
   }
   return {scan,send,close,owns,info}
 }

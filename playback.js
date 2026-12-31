@@ -1,14 +1,18 @@
-import {Worker} from 'node:worker_threads'
+import {validPaint,paintPixels,deviceKeys} from './public/board.js'
 import {WebSocketServer} from 'ws'
 import {activity} from './activity.js'
 import {startAudioCapture} from './audio.js'
-import {frame} from './omen.js'
-import {OMEN_HANDOFF} from './drivers/registry.js'
+import {frame,omenStream} from './omen.js'
+import {OMEN_HANDOFF,nativeStream} from './drivers/registry.js'
 import {
   effects,
+  steadyEffect,
   omenPoints,
+  normalizeCalibration,
   normalizeOverlay,
   normalizeAudio,
+  audioFrame,
+  applyOutputStage,
   sampleCompositeOmen,
   sampleCompositePoints
 } from './public/engine.js'
@@ -21,10 +25,12 @@ function validHex(value){
   return typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)
 }
 
-export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
+export function renderer({native=true,layout,points=omenPoints,zoneCount,keyMap}={}){
   const useOmenLayout=layout==='omen'||(layout===undefined&&native)
   const count=Number.isInteger(zoneCount)?zoneCount:(points.length<=8?points.length:0)
-  let cfg,origin,manual,hits=[],hitSeq=0,audioState=null
+  const profile=useOmenLayout?'omen':String(count)
+  const targets=useOmenLayout||count?points.map((_,i)=>'z'+i):(keyMap??deviceKeys(points).keyMap)
+  let cfg,origin,manual,hits=[],hitSeq=0,audioState=null,pausedAudio=null
   const clock=now=>cfg.time+(cfg.playing?(now-origin)*cfg.speed/1000:0)
   function update(c,now){
     if(!Number.isInteger(c.effect)||!effects[c.effect]||
@@ -33,8 +39,11 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
        !Array.isArray(c.palette)||c.palette.length!==256||
        !c.palette.every(rgb=>Array.isArray(rgb)&&rgb.length===3&&rgb.every(v=>Number.isInteger(v)&&v>=0&&v<=255)))
       throw Error('Invalid effect')
+    if(c.paint!=null&&(!validPaint(c.paint)||c.paint.layout!==profile))throw Error('Invalid key colors')
+    const paintRgb=paintPixels(c.paint,targets)
     const brightness=Number.isFinite(c.brightness)?Math.max(0,Math.min(1,c.brightness)):1
     const order=validOrder(c.order)?c.order:[0,1,2]
+    const calibration=normalizeCalibration(c.calibration)
     const overlay=normalizeOverlay(c.overlay)
     const audio=normalizeAudio(c.audio)
     const colors=c.colors&&validHex(c.colors.a)&&validHex(c.colors.b)
@@ -44,7 +53,13 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
       hits=[]
       hitSeq=Number.isInteger(c.hitCount)&&c.hitCount>=0?c.hitCount:0
     }
-    cfg={...c,brightness,order,overlay,audio,colors}
+    if(c.playing||!audio)pausedAudio=null
+    else if(cfg?.playing||!pausedAudio)pausedAudio=audioFrame(audioState,now)
+    // Per-key effects reuse the same 256 colors over thousands of LED samples.
+    // Rebuild on each configuration change. Layers must blend before calibration.
+    const outputPalette=!useOmenLayout&&!count&&!overlay&&!audio
+      ?c.palette.map(rgb=>applyOutputStage(rgb,brightness,order,calibration)):null
+    cfg={...c,brightness,order,calibration,overlay,audio,colors,paintRgb,outputPalette,fullyPainted:paintRgb?.every(Boolean)}
     origin=now
     manual=null
   }
@@ -79,6 +94,7 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
   }
   function setPlaying(playing,now){
     if(!cfg||cfg.playing===playing)return false
+    pausedAudio=playing?null:audioFrame(audioState,now)
     cfg={...cfg,time:clock(now),playing}
     origin=now
     return true
@@ -91,16 +107,7 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
     for(const h of hits)if(h.fresh){h.t=t;h.fresh=false}
     const maxAge=cfg.overlay?Math.max(2,2/cfg.overlay.decay):2
     hits=hits.filter(h=>t-h.t<maxAge)
-    const liveAudio=cfg.audio&&audioState?{
-      level:audioState.level,
-      bass:audioState.bass,
-      mid:audioState.mid,
-      high:audioState.high,
-      bands:audioState.bands,
-      beatCount:audioState.beatCount,
-      beatAge:audioState.beatAt>=0?(now-audioState.beatAt)/1000:99,
-      beatPulse:audioState.beatAt>=0?Math.max(0,Math.exp(-(now-audioState.beatAt)/240)):0
-    }:null
+    const liveAudio=cfg.playing?audioFrame(audioState,now):pausedAudio
     const renderCfg={...cfg,hitCount:hitSeq}
     if(useOmenLayout){
       return sampleCompositeOmen(renderCfg,t,hits,liveAudio)
@@ -115,7 +122,10 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
       time:clock(now),
       playing:cfg.playing,
       brightness:cfg.brightness,
+      calibration:cfg.calibration,
+      order:cfg.order,
       colors:cfg.colors||null,
+      paint:cfg.paint??null,
       hitCount:hitSeq,
       overlay:cfg.overlay,
       audio:cfg.audio
@@ -123,11 +133,15 @@ export function renderer({native=true,layout,points=omenPoints,zoneCount}={}){
   }
   function setManual(data){
     if(useOmenLayout)frame(data)
-    else if(!Array.isArray(data)||data.length!==points.length)throw Error('Invalid LED frame')
+    else if(!Array.isArray(data)||data.length!==points.length||!data.every(validRgb))throw Error('Invalid LED frame')
     manual=data
     hits=[]
   }
-  return {update,hit,setPlaying,setAudioState,colors,snapshot,setManual}
+  function steady(){
+    return Boolean(manual||cfg&&(!cfg.playing||cfg.fullyPainted||
+      steadyEffect(cfg.effect,cfg.audio,cfg.overlay,hits.length)))
+  }
+  return {update,hit,setPlaying,setAudioState,colors,snapshot,setManual,steady}
 }
 
 function validRgb(c){
@@ -138,7 +152,7 @@ export function createSessionManager({
   omen=null,
   native=null,
   bridge=null,
-  spawnWorker=descriptor=>new Worker(new URL('./output-worker.js',import.meta.url),{workerData:descriptor}),
+  spawnWorker=descriptor=>descriptor.driver==='hp-omen'?omenStream():nativeStream(descriptor),
   startActivity=activity,
   startAudio=startAudioCapture,
   releaseTimeoutMs=2500
@@ -276,6 +290,8 @@ export function createSessionManager({
         canCheckZones:session.canCheckZones,
         handoff:session.handoff,
         points:session.points,
+        keyMap:session.keyMap,
+        approximate:session.approximate,
         live:true
       }:null,
       playing:session?session.player.snapshot(now)?.playing??true:false,
@@ -343,14 +359,21 @@ export function createSessionManager({
     if(!s||session!==s||state!=='streaming'||!s.ready)return
     clearTimeout(s.timer)
     const now=performance.now()
-    const colors=s.player.colors(now)
-    if(!colors)return
-    const signature=JSON.stringify(colors)
     const elapsed=now-s.sent
     const minInterval=s.minInterval||33
     const keepAlive=s.keepAlive||(s.native?1500:2500)
-    if(elapsed>=minInterval&&(signature!==s.previous||elapsed>=keepAlive)){
-      s.previous=signature
+    if(elapsed<minInterval){
+      s.timer=setTimeout(()=>draw(s),Math.max(2,minInterval-elapsed))
+      return
+    }
+    const colors=s.player.colors(now)
+    if(!colors)return
+    const changed=!s.previous||colors.some(([r,g,b],i)=>{
+      const prev=s.previous[i]
+      return r!==prev[0]||g!==prev[1]||b!==prev[2]
+    })
+    if(changed||elapsed>=keepAlive){
+      s.previous=colors
       s.sent=now
       if(s.native){
         s.ready=false
@@ -360,18 +383,19 @@ export function createSessionManager({
           bridge.send({id:s.id,colors})
           s.frames++
           if(s.frames===1||s.frames%16===0)broadcastControllersRaw('frames:'+s.frames)
-          s.timer=setTimeout(()=>draw(s),minInterval)
+          s.timer=setTimeout(()=>draw(s),s.player.steady()?keepAlive:minInterval)
         }catch(e){
           clearTimeout(s.timer)
           stopInput(s)
           session=null
+          syncAudioCapture()
           state='release_unconfirmed'
           lastRelease={ok:false,fallbackApplied:false,error:e.message,at:Date.now(),reason:'openrgb_error'}
           emitStatus({message:'OpenRGB stream stopped: '+e.message})
         }
       }
     }else{
-      s.timer=setTimeout(()=>draw(s),signature===s.previous?30:Math.max(2,minInterval-elapsed))
+      s.timer=setTimeout(()=>draw(s),s.player.steady()?Math.max(2,keepAlive-elapsed):minInterval)
     }
   }
 
@@ -403,15 +427,18 @@ export function createSessionManager({
         minInterval:nativeDesc.minInterval||33,
         keepAlive:nativeDesc.keepAlive||1500,
         points:nativeDesc.points||omenPoints,
+        keyMap:nativeDesc.keyMap,
+        approximate:nativeDesc.approximate,
         worker,
         player:renderer({
+          keyMap:nativeDesc.keyMap,
           native:true,
           layout:nativeDesc.layout||'4',
           points:nativeDesc.points||omenPoints,
           zoneCount:nativeDesc.zoneCount
         }),
         ready:false,
-        previous:'',
+        previous:null,
         sent:-Infinity,
         timer:null,
         frames:0,
@@ -454,6 +481,7 @@ export function createSessionManager({
         clearTimeout(s.timer)
         stopInput(s)
         session=null
+        syncAudioCapture()
         state='release_unconfirmed'
         lastRelease={ok:false,fallbackApplied:false,error:err.message,at:Date.now(),reason:'worker_error',handoff:s.handoff}
         emitStatus({message:s.name+' connection dropped. Release unconfirmed.',handoff:s.handoff})
@@ -467,6 +495,7 @@ export function createSessionManager({
         clearTimeout(s.timer)
         stopInput(s)
         session=null
+        syncAudioCapture()
         if(state==='streaming'){
           state='release_unconfirmed'
           lastRelease={ok:false,fallbackApplied:false,error:'Worker exited unexpectedly',at:Date.now(),reason:'worker_exit',handoff:s.handoff}
@@ -484,7 +513,7 @@ export function createSessionManager({
       brand:'OpenRGB',
       name:meta.name||info.name,
       native:false,
-      layout:info.points.length<=4?String(info.points.length):'0',
+      layout:info.points.length<=8?String(info.points.length):'0',
       zoneCount:info.points.length<=8?info.points.length:0,
       canCalibrate:false,
       canCheckZones:false,
@@ -492,10 +521,12 @@ export function createSessionManager({
       minInterval:33,
       keepAlive:2500,
       points:info.points,
+      keyMap:info.keyMap,
+      approximate:info.approximate,
       worker:null,
-      player:renderer({native:false,layout:'0',points:info.points,zoneCount:info.points.length<=8?info.points.length:0}),
+      player:renderer({native:false,keyMap:info.keyMap,layout:'0',points:info.points,zoneCount:info.points.length<=8?info.points.length:0}),
       ready:true,
-      previous:'',
+      previous:null,
       sent:-Infinity,
       timer:null,
       frames:0,
@@ -601,7 +632,7 @@ export function createSessionManager({
     const changed=session.player.setPlaying(Boolean(playing),performance.now())
     if(changed){
       draw(session)
-      emitStatus()
+      emitStatus({transportChanged:true})
     }
     return true
   }
@@ -668,13 +699,21 @@ export function createSessionManager({
         const now=performance.now()
         switch(msg.type){
           case 'effect':
+            session.player.setAudioState(msg.audio?.enabled?sharedAudio:null)
             session.player.update(msg,now)
+            session.manual=false
             session.audioEnabled=Boolean(msg.audio?.enabled)
-            if(session.audioEnabled)session.player.setAudioState(sharedAudio)
-            else session.player.setAudioState(null)
             syncAudioCapture()
             break
-          case 'manual': session.player.setManual(msg.colors);break
+          case 'manual':
+            session.player.setManual(msg.colors)
+            session.manual=true
+            if(session.audioEnabled){
+              session.audioEnabled=false
+              session.player.setAudioState(null)
+              syncAudioCapture()
+            }
+            break
           case 'hit':{
             const accepted=session.player.hit(
               Number.isFinite(msg.x)&&Number.isFinite(msg.y)?{x:msg.x,y:msg.y,slot:msg.slot}:msg.slot,
@@ -716,7 +755,7 @@ export function createSessionManager({
       clients.delete(client)
       audioSubs.delete(client)
       session?.focusedClients?.delete(client)
-      if(wasController&&controllers.size===0&&session&&!session.persistInTray&&state==='streaming'){
+      if(wasController&&controllers.size===0&&session&&(session.manual||!session.persistInTray)&&state==='streaming'){
         stop({reason:'ui_disconnect'})
       }else{
         syncAudioCapture()
@@ -726,7 +765,26 @@ export function createSessionManager({
     client.on('error',onDisconnect)
   }
 
+  // The native window belongs to the tray host, which owns the service lifetime.
+  function desktopEffect(id,effect,connect){
+    if(connect)start(id)
+    const s=session
+    if(!s||s.id!==id||state!=='streaming')throw Error('Reconnect the keyboard')
+    try{
+      const now=performance.now()
+      s.player.update({...effect,time:effect.reset?0:s.player.snapshot(now)?.time||0},now)
+      draw(s)
+    }catch(error){
+      if(connect)stop({reason:'invalid_effect'})
+      throw error
+    }
+  }
+  function desktopHit(id,point){
+    if(session?.id===id&&session.player.hit(point,performance.now()))draw(session)
+  }
+
   return {
+    desktopEffect,desktopHit,
     busy:()=>state==='streaming'||state==='releasing',
     status,
     start,
@@ -737,12 +795,12 @@ export function createSessionManager({
   }
 }
 
-export function attachPlayback(server,host,nativeOrOmen,bridge=null){
+export function attachPlayback(server,host,nativeOrOmen,bridge=null,spawnWorker){
   const ws=new WebSocketServer({noServer:true,maxPayload:32768,perMessageDeflate:false})
   const opts=typeof nativeOrOmen?.get==='function'
     ?{native:nativeOrOmen,bridge}
     :{omen:nativeOrOmen,bridge}
-  const manager=createSessionManager(opts)
+  const manager=createSessionManager({...opts,spawnWorker})
   server.on('upgrade',(req,socket,head)=>{
     if(req.headers.host!==host||req.headers.origin!=='http://'+host||req.url!=='/live')
       return socket.destroy()

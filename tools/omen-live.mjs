@@ -5,13 +5,13 @@ const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
   const page=await browser.newPage()
   page.setDefaultTimeout(12000)
-  let frames=0,errors=[],closed=false
+  let frames=0,errors=[]
+  const connection=page.waitForEvent('websocket')
   page.on('pageerror',e=>errors.push(e.message))
   page.on('websocket',ws=>{
     ws.on('framereceived',({payload})=>{
       if(payload.startsWith('frames:'))frames=Number(payload.slice(7))
     })
-    ws.on('close',()=>{closed=true})
   })
   await page.goto('http://127.0.0.1:5174/')
   await page.click('#connect')
@@ -38,11 +38,12 @@ try{
   await page.click('#play')
   assert.equal(await page.textContent('#mode'),'Paused')
   await page.check('#typing')
-  await page.waitForFunction(()=>document.getElementById('activityState').textContent.startsWith('On'))
+  await page.waitForFunction(()=>document.getElementById('scopeToggle').dataset.state==='on')
   console.log('Listener registered while playback paused')
+  const closed=(await connection).waitForEvent('close',{timeout:5000})
   await page.click('#connect')
-  await page.waitForTimeout(500)
-  assert.ok(closed)
+  await page.waitForSelector('#handoff:not(.warn)')
+  await closed
   assert.equal(await page.isChecked('#typing'),false)
   await page.click('#connect')
   await page.waitForSelector('#list button')

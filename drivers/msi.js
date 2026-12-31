@@ -5,6 +5,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 
 export const MSI_MYSTIC_VID = 0x1462
 export const MSI_MYSTIC_PIDS = new Set([
@@ -69,34 +70,34 @@ export function openMsiMysticLight(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function sendPacket(cmdId, payload = []){
+  function* sendPacket(cmdId, payload = []){
     const buf = buildMsiMysticPacket(cmdId, payload)
-    handle.sendFeatureReport([...buf])
-    try{ handle.getFeatureReport(0x01, 64) }catch{}
+    yield handle.sendFeatureReport(buf)
+    try{ yield handle.getFeatureReport(0x01, 64) }catch{}
   }
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(!Array.isArray(colors) || colors.length !== 4) throw Error('Invalid MSI Mystic Light frame')
       for(let z = 0; z < 4; z++){
-        sendPacket(0x01, [1 << z])
-        sendPacket(0x02, buildMsiMysticSteadyPayload(colors[z]))
+        yield* sendPacket(0x01, [1 << z])
+        yield* sendPacket(0x02, buildMsiMysticSteadyPayload(colors[z]))
       }
       active = true
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active){
           if(Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3 &&
             options.fallbackColor.every(v => Number.isInteger(v) && v >= 0 && v <= 255)){
-            sendPacket(0x01, [0xff])
-            sendPacket(0x02, buildMsiMysticSteadyPayload(options.fallbackColor))
+            yield* sendPacket(0x01, [0xff])
+            yield* sendPacket(0x02, buildMsiMysticSteadyPayload(options.fallbackColor))
             fallbackApplied = true
           }else{
             // P_LOAD (0xB0): reload the effect saved in keyboard flash.
-            sendPacket(0xb0)
+            yield* sendPacket(0xb0)
           }
         }
       }catch(e){
@@ -106,11 +107,11 @@ export function openMsiMysticLight(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 // --- 2. MSI SteelSeries 3-Zone (1770:FF00) ---
@@ -131,24 +132,24 @@ export function openMsiSteelSeries3Zone(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(!Array.isArray(colors) || colors.length !== 3) throw Error('Invalid MSI 3-zone frame')
       for(let i = 0; i < 3; i++){
-        handle.sendFeatureReport([...buildMsiSteelSeriesColor(i + 1, colors[i])])
+        yield handle.sendFeatureReport(buildMsiSteelSeriesColor(i + 1, colors[i]))
       }
-      handle.sendFeatureReport([...buildMsiSteelSeriesMode(0x01)])
+      yield handle.sendFeatureReport(buildMsiSteelSeriesMode(0x01))
       active = true
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
           for(let i = 1; i <= 3; i++){
-            handle.sendFeatureReport([...buildMsiSteelSeriesColor(i, options.fallbackColor)])
+            yield handle.sendFeatureReport(buildMsiSteelSeriesColor(i, options.fallbackColor))
           }
-          handle.sendFeatureReport([...buildMsiSteelSeriesMode(0x01)])
+          yield handle.sendFeatureReport(buildMsiSteelSeriesMode(0x01))
           fallbackApplied = true
         }
       }catch(e){
@@ -158,11 +159,11 @@ export function openMsiSteelSeries3Zone(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 // --- 3. MSI SteelSeries Per-Key (1038:1122, Askannz/msi-perkeyrgb MIT) ---
@@ -259,7 +260,7 @@ export function openMsiPerKey(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function sendFrame(colors){
+  function* sendFrame(colors){
     if(!Array.isArray(colors) || colors.length !== msiPerKeyEntries.length){
       throw Error('Invalid MSI per-key frame')
     }
@@ -269,20 +270,20 @@ export function openMsiPerKey(path, hid){
       byRegion[entry.region].push([entry.code, colors[i]])
     }
     for(const [regionName, pairs] of Object.entries(byRegion)){
-      handle.sendFeatureReport([...buildMsiPerKeyRegionPacket(regionName, pairs)])
+      yield handle.sendFeatureReport(buildMsiPerKeyRegionPacket(regionName, pairs))
     }
-    handle.write([...buildMsiPerKeyRefreshPacket()])
+    yield handle.write(buildMsiPerKeyRefreshPacket())
     active = true
   }
 
-  return {
+  return reportDriver({
     send: sendFrame,
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
-          sendFrame(msiPerKeyEntries.map(() => options.fallbackColor))
+          yield* sendFrame(msiPerKeyEntries.map(() => options.fallbackColor))
           fallbackApplied = true
         }
       }catch(e){
@@ -292,11 +293,11 @@ export function openMsiPerKey(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanMsi(hid){
@@ -321,6 +322,7 @@ export function scanMsi(hid){
       minInterval: 45,
       keepAlive: 2500,
       points: msiPerKeyPoints,
+      usages: msiPerKeyEntries.map(key => key.code),
       handoff: MSI_HANDOFF,
       meta: {vendorId: d.vendorId, productId: d.productId}
     })

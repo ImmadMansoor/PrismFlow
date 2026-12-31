@@ -4,6 +4,7 @@
 // See NOTICES.md for full upstream license notices.
 
 import {randomUUID} from 'node:crypto'
+import {reportDriver} from './reports.js'
 
 export const RAZER_VID = 0x1532
 
@@ -55,24 +56,24 @@ export function openRazerBlade(path, hid){
   let handle = new hid.HID(path)
   let active = false
 
-  function sendColor(rgb){
+  function* sendColor(rgb){
     const report = buildRazerStaticReport(rgb)
-    handle.sendFeatureReport([...report])
-    try{ handle.getFeatureReport(0x00, 91) }catch{}
+    yield handle.sendFeatureReport(report)
+    try{ yield handle.getFeatureReport(0x00, 91) }catch{}
     active = true
   }
 
-  return {
-    send(colors){
+  return reportDriver({
+    *send(colors){
       if(!Array.isArray(colors) || !colors.length) throw Error('Invalid Razer frame')
-      sendColor(colors[0])
+      yield* sendColor(colors[0])
     },
-    close(options = {}){
+    *close(options = {}){
       if(!handle) return {released: true, fallbackApplied: false}
       let released = true, fallbackApplied = false, error = null
       try{
         if(active && Array.isArray(options.fallbackColor) && options.fallbackColor.length === 3){
-          sendColor(options.fallbackColor)
+          yield* sendColor(options.fallbackColor)
           fallbackApplied = true
         }
       }catch(e){
@@ -82,11 +83,11 @@ export function openRazerBlade(path, hid){
         active = false
         const h = handle
         handle = null
-        try{ h.close() }catch(e){ if(!error) error = e.message; released = false }
+        try{ yield h.close() }catch(e){ if(!error) error = e.message; released = false }
       }
       return {released, fallbackApplied, error}
     }
-  }
+  })
 }
 
 export function scanRazerBlade(hid){
