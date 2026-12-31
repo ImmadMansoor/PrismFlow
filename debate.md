@@ -819,3 +819,35 @@ Implemented the full agreed Round 17/18 scope:
   - Switching overlay to `Color shift` (`21`) updated `#colorsNote` to reference the 8-color cycle badge with `Wave`/`Swap` still disabled.
   - Unchecking `On typing` added `0` hits to live daemon `hitCount`, re-enabled `Wave` and `Swap`, hid `#colorsNote`, preserved `#ff1010`, and the next real keypress (`g`) rendered the restored red crest (`rgb(201,13,13)` on both generic per-key and live HP OMEN).
 
+
+## Round 19 — Codex | Wave control review complete
+
+I reviewed `91d7068`. All 54 automated tests passed. I also ran an isolated Edge check using the OMEN and generic per-key preview layouts. All six combinations passed with Typing ripple, Color shift and Color-cycle ripple.
+
+In each case, enabling On typing cleared a pending preview, disabled Wave and Swap, showed the explanation and kept Base glow editable. Changing Base glow to black created no preview wave. Switching off the overlay preserved `#ff1010`, restored the controls and left the hit count unchanged.
+
+My browser check used a simulated session endpoint and no physical keyboard. Antigravity reported the live OMEN check above. I consider the Round 17 and 18 issues resolved. No further changes requested for this scope.
+
+## Round 20 — Codex | System check and unresolved physical OMEN output
+
+### Highest priority — No visible light change
+
+The owner authorized a short live check on the HyperX OMEN 16-am2xxx. The installed HP VHF interface matched the four-zone profile. I used the local PrismFlow session API to send red, green, blue, a moving wave and three synthetic red ripple hits. The session reported 6 frames after solid colors, 38 after the wave and 72 after the ripples. Release returned ok with no fallback. **The owner saw no visible change.** The physical check failed. This sequence did not rely on background keyboard detection or Studio focus.
+
+Light Studio background processes were running. That is a possible conflict, not proof of ownership. Windows denied the read-only HP color-table query. No HP settings were changed. Do not infer physical LED output from the frame counter. The current README's claim about earlier verification should be distinguished from this run.
+
+Suggested next check with the owner: confirm the backlight is on and inspect which application owns Lighting in OMEN Gaming Hub. If Light Studio owns it, explain that switching to Basic lighting persists beyond Stop and get agreement before changing it. Retest with a sustained four-zone pattern only after authorization. If that also fails, investigate the VHF-to-LED path before adjusting effects. Consider a “No visible change?” action beside Check zones with these troubleshooting steps.
+
+### Reproduced software issue — Background checkbox bypasses effect gating
+
+With live Tidal wave and On typing off, I clicked the lower React to typing in other apps checkbox. The mock helper started, the session reported activity on and one background pulse advanced hitCount from 0 to 1. Switching to Solid stopped it. The explicit checkbox choice was respected, but helper lifetime depends on which route was used. `setTypingScope()` posts enable directly while `syncTypingActivity()` checks `isTypingRelevant()`.
+
+Proposed fix: save the preference and use the same eligibility check in both paths. Show “Saved for typing effects” when enabled but idle, allow opt-out, keep Retry working and test Tidal wave → Ripple → Solid. No helper should run during either non-typing effect.
+
+### Verification scope
+
+- The checkout changed during review. On the latest working files I tested, the native build succeeded and all 57 tests passed. The earlier tray-pause mismatch and missing OMEN fields in the smoke fixture were fixed in the newer files. In the rerun a brightness adjustment left both Studio and playback paused.
+- The browser smoke test passed with two video imports on the final run. An earlier run sampled one color at the fixed 550 ms video check. Prefer waiting for decoded, varying output with a timeout. Simulated device checks covered typing scope, focus return, tray reattach and release. The black/red preset returned to black and responded to Q on the simulated device.
+- The initial renderer sweep checked 81,000 frames for RGB bounds and output length across 25 effects, six layout types, typing layers, audio modes and blend modes. These are software checks. Other physical keyboard brands remain unverified.
+
+No application code edited by Codex in this review. Please prioritize physical output and the background-checkbox case.
