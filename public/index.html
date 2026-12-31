@@ -1,30 +1,79 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PrismFlow · Lighting studio</title><link rel="stylesheet" href="/style.css">
-<script src="/icons.js"></script><script src="/color.js"></script><script src="/perspective.js"></script>
+<title>PrismFlow · Lighting studio</title><link rel="icon" href="/favicon.ico" type="image/x-icon"><link rel="stylesheet" href="/style.css">
+<script src="/color.js"></script><script src="/perspective.js"></script>
 <script type="module" src="/app.js"></script></head>
 <body>
 <header>
-<div class="brand"><svg width="39" height="36" viewBox="0 0 40 36" fill="none" stroke-width="4.3" stroke-linecap="round"><path d="M3 22 Q10 4 19 14 T36 9" stroke="#64ecfc"/><path d="M4 28 Q11 10 20 20 T37 15" stroke="#6999ff"/><path d="M6 34 Q13 16 22 26 T38 21" stroke="#aa86ff"/></svg>PrismFlow</div>
+<div class="brand"><img src="/brand.png" width="44" height="44" alt="">PrismFlow</div>
 <div class="actions"><button id="load" aria-label="Open preset" title="Open preset"><i data-lucide="folder-open"></i><span>Open preset</span></button><input hidden type="file" id="preset" accept=".json"><button id="save" aria-label="Save preset" title="Save preset"><i data-lucide="download"></i><span>Save preset</span></button>
+<button id="runInTray" hidden aria-label="Run in tray" title="Keep lighting on and close the studio to free memory. Double-click the tray icon to reopen."><i data-lucide="panel-bottom-close"></i><span>Run in tray</span></button>
 <button id="connect" class="primary"><i data-lucide="plug"></i><span id="status">Connect keyboard</span></button></div></header>
 <main>
-<aside><h2>Effects <small>25</small></h2>
-<div class="filters"><label class="search"><i data-lucide="search"></i><input type="search" placeholder="Search effects" aria-label="Search effects" id="search"></label>
+<aside><h2>Effects <small id="effectCount" aria-live="polite">25</small></h2>
+<div class="filters"><label class="search"><i data-lucide="search"></i><input type="search" placeholder="Search effects" aria-label="Search effects" id="search" autocomplete="off"></label>
 <select id="group" aria-label="Filter effects"><option value="all">All effects</option><option value="reactive">Reactive</option><option value="sequence">Sequences</option><option value="ambient">Ambient</option></select></div>
 <div id="effects"></div><div id="empty" hidden>No matches. <button id="clearSearch">Clear filters</button></div>
 <button id="import"><i data-lucide="video"></i>Import video</button><input id="file" type="file" hidden accept="video/*"></aside>
 <div class="workspace">
 <section class="stage"><canvas id="atmosphere" aria-hidden="true"></canvas>
 <div class="bar"><div><div class="live"><span class="dot"></span><span id="mode">Live preview</span></div><h1 id="title">Tidal wave</h1></div>
-<div class="actions"><label class="layout"><i data-lucide="keyboard"></i><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="omen">OMEN 4 zones</option><option value="4" selected>4 zones</option><option value="3">3 zones</option><option value="1">Single zone</option></select></label><button id="expand" aria-label="Expand preview" title="Expand preview"><i data-lucide="maximize"></i></button></div></div>
-<div class="desk"><div id="keyboard"></div></div>
-<div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint"></span><button id="scopePill" class="scope-pill" type="button" hidden></button><button id="burst"><i data-lucide="zap"></i>Trigger</button></div>
+<div class="actions"><label class="layout"><i data-lucide="keyboard"></i><select aria-label="Keyboard layout" id="layout"><option value="0">Per-key RGB</option><option value="8">8 zones</option><option value="7">7 zones</option><option value="6">6 zones</option><option value="5">5 zones</option><option value="omen" selected>OMEN 4 zones</option><option value="4">4 zones</option><option value="3">3 zones</option><option value="2">2 zones</option><option value="1">Single zone</option></select></label><button id="expand" aria-label="Expand preview" title="Expand preview"><i data-lucide="maximize"></i></button></div></div>
+<div class="desk"><div id="keyboard" role="group" aria-label="Keyboard preview"><div id="mainKeys"></div><div id="numpad" role="group" aria-label="Number pad"></div><svg id="selectionLayer" aria-hidden="true"><path id="selectionOutline" fill-rule="evenodd"/></svg></div></div>
+<div class="transport"><button id="play" aria-label="Pause preview"><i data-lucide="pause"></i></button><span id="hint"></span><button id="scopePill" class="scope-pill" type="button" hidden></button><button id="editColors" aria-expanded="false" aria-controls="keyTools"><i data-lucide="paintbrush"></i><span>Key colors</span></button><button id="burst"><i data-lucide="zap"></i>Trigger</button></div>
+<div id="paintPanel" hidden>
+  <div id="keyTools" hidden>
+    <div class="paint-row" id="selectionBar">
+      <div class="paint-actions" id="selectionTool" role="group" aria-label="Selection shape">
+        <button value="brush" title="Drag across keys"><i data-lucide="mouse-pointer-2"></i>Brush</button>
+        <button value="box" title="Drag a rectangle over keys"><i data-lucide="square-dashed"></i>Box</button>
+        <button value="lasso" title="Draw a loop around key centers"><i data-lucide="lasso"></i>Lasso</button>
+      </div>
+      <div class="paint-actions" id="selectionMode" role="group" aria-label="Selection mode">
+        <button value="replace">Replace</button><button value="add">Add</button><button value="subtract">Subtract</button>
+      </div>
+      <button id="selectNone">Deselect all</button>
+    </div>
+    <div class="paint-row">
+      <div class="paint-selection"><strong id="paintTarget" role="status"></strong><span id="paintNote"></span></div>
+      <div class="paint-actions" id="paintGroups">
+        <button data-group="left">Left</button><button data-group="gaming">QWER + ASDF</button><button data-group="wasd">WASD</button>
+        <button data-group="middle">Middle</button><button data-group="pad">Numpad</button><button data-group="all">All</button>
+      </div>
+    </div>
+    <div class="paint-row">
+      <div class="paint-actions" id="paintPalette" role="group" aria-label="Apply a color"></div>
+      <div class="paint-value"><input type="color" id="paintCustom" aria-label="Custom key color" value="#ffffff"><input id="paintHex" aria-label="Hex key color" value="#FFFFFF" maxlength="7" spellcheck="false" autocomplete="off"></div>
+      <div class="paint-actions paint-history">
+        <button id="paintUndo"><i data-lucide="undo-2"></i>Undo</button>
+        <button id="paintErase" title="Restore the current effect on selected keys"><i data-lucide="eraser"></i>Erase</button>
+        <button id="paintClear">Clear all</button>
+      </div>
+    </div>
+  </div>
+  <div id="myTemplates" hidden>
+    <div class="paint-row">
+      <strong id="myLabel">My templates</strong>
+      <span id="libraryNote" role="status"></span>
+      <button id="createTemplate" title="Customize the current colors"><i data-lucide="plus"></i>Create</button>
+      <button id="saveTemplate"><i data-lucide="bookmark-plus"></i>Save template</button>
+    </div>
+    <div id="savedTemplates" role="group" aria-labelledby="myLabel" hidden></div>
+  </div>
+  <div class="paint-row paint-templates">
+    <strong id="templateLabel">Templates</strong>
+    <span id="templateCalibration" hidden>Calibration active</span>
+    <span id="paintMapping"></span>
+    <button id="oneColor" hidden title="Clear fixed colors and return to the solid color"><span aria-hidden="true"></span>One color</button>
+  </div>
+  <div id="paintTemplates" role="group" aria-labelledby="templateLabel" aria-describedby="templateNote"></div>
+  <span id="templateNote" hidden></span>
+</div>
 <div class="scope-prompt" id="scopePrompt" hidden role="region" aria-label="Typing scope choice">
 <div class="scope-prompt-copy"><strong>Where should typing effects work?</strong><span>PrismFlow can react while you type in other apps. It uses local key-down pulses without recording which keys you press or which app you use.</span></div>
 <div class="scope-prompt-actions"><button id="promptAllApps" class="primary" type="button">Enable in all apps</button><button id="promptStudioOnly" type="button">Only in PrismFlow</button></div>
 </div></section>
-<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><div class="actions"><button id="blueShift" type="button" title="Deep royal blue at idle; every keypress washes the keyboard into a new color"><i data-lucide="palette"></i>Blue + Shift</button><button id="musicDrop" type="button" title="Deep cyan base with crimson bass-drop audio sync"><i data-lucide="music"></i>Music Drop</button><button id="violetIce" type="button" title="Dim violet base with ice-blue typing ripple"><i data-lucide="sparkles"></i>Violet + Ice</button><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button></div></div>
+<section class="config"><div class="bar"><h2><i data-lucide="sliders-horizontal"></i>Effect controls</h2><button id="balance" hidden aria-haspopup="dialog"><i data-lucide="sliders-vertical"></i>RGB calibration</button><button id="reset"><i data-lucide="rotate-ccw"></i>Reset</button><div class="actions"><button id="blueShift" type="button" title="Deep royal blue at idle; every keypress washes the keyboard into a new color"><i data-lucide="palette"></i>Blue + Shift</button><button id="musicDrop" type="button" title="Deep cyan base with crimson bass-drop audio sync"><i data-lucide="music"></i>Music Drop</button><button id="violetIce" type="button" title="Dim violet base with ice-blue typing ripple"><i data-lucide="sparkles"></i>Violet + Ice</button></div></div>
 <div class="controls"><div id="colors"><div class="caption" id="colorsCaption">Colors</div><div class="swatches" id="swatches"><label><input aria-label="Primary color" type="color" id="first"><span class="swatch-meta"><small id="labelA">Primary</small><span id="hexA"></span></span></label><button id="swap" aria-label="Swap colors" title="Swap colors"><i data-lucide="arrow-left-right"></i></button><label><input aria-label="Secondary color" type="color" id="second"><span class="swatch-meta"><small id="labelB">Secondary</small><span id="hexB"></span></span></label></div><div class="cycle-strip" id="cycleStrip" hidden aria-label="8-color cycle palette"></div><div class="colors-note" id="colorsNote" hidden></div></div>
 <div><label for="speed"><i data-lucide="gauge"></i>Speed <output id="rate"></output></label><input type="range" id="speed" min="25" max="200" step="5" value="100"></div>
 <div><label for="brightness"><i data-lucide="sun"></i>Brightness <output id="level"></output></label><input type="range" id="brightness" min="0" max="100" value="85"></div>
@@ -34,7 +83,7 @@
 <div class="typing-scope" id="typingScope" hidden><button id="scopeToggle" type="button" class="scope-btn" title="Choose whether typing reacts only inside PrismFlow or in all apps (anonymous key-down pulse only)"></button><button id="scopeRetry" type="button" class="scope-retry" hidden>Retry</button></div>
 <label class="overlay-swatch" id="overlaySwatch"><input aria-label="Typing overlay color" type="color" id="overlayColor" value="#57f9ff"><span id="hexO">#57F9FF</span></label><span class="overlay-cycle-badge" id="overlayCycleBadge" hidden title="Every keypress launches the next color in the 8-color cycle"></span>
 <div class="overlay-slider"><label for="overlayStrength">Strength <output id="overlayLevel">85%</output></label><input type="range" id="overlayStrength" min="0" max="100" value="85"></div>
-<details class="mixer" id="mixer"><summary>Mixer</summary>
+<details class="mixer" id="mixer"><summary>Mixer<i data-lucide="chevron-down"></i></summary>
 <div class="mixer-grid">
 <label>Effect <select id="overlayEffect"><option value="20">Typing ripple</option><option value="21">Color shift</option><option value="24">Color-cycle ripple</option><option value="6">Outward ripple</option><option value="7">Inward ripple</option><option value="8">Echo rings</option><option value="12">Afterglow</option><option value="9">Slash</option></select></label>
 <label>Blend <select id="overlayBlend"><option value="screen">Screen (bounded)</option><option value="add">Soft add</option><option value="max">Max</option><option value="alpha">Alpha</option></select></label>
@@ -46,7 +95,7 @@
 <span class="audio-meter" id="audioMeter" title="Live system playback level (WASAPI loopback, no mic)"><span id="audioMeterFill"></span></span>
 <label class="overlay-swatch"><input aria-label="Audio layer color" type="color" id="audioColor" value="#ff2458"><span id="hexAu">#FF2458</span></label>
 <div class="overlay-slider"><label for="audioSens">Sensitivity <output id="audioSensVal">1.20×</output></label><input type="range" id="audioSens" min="25" max="250" step="5" value="120"></div>
-<details class="mixer" id="audioMixer"><summary>Audio</summary>
+<details class="mixer" id="audioMixer"><summary>Audio<i data-lucide="chevron-down"></i></summary>
 <div class="mixer-grid">
 <label>Mode <select id="audioMode"><option value="beat-pulse">Bass drop</option><option value="color-drop">Drop strobe</option><option value="spectrum">Spectrum bars</option><option value="bass-wave">Beat ripple</option></select></label>
 <label>Blend <select id="audioBlend"><option value="screen">Screen (bounded)</option><option value="add">Soft add</option><option value="max">Max</option><option value="alpha">Alpha</option></select></label>
@@ -58,13 +107,55 @@
 <label class="fallback-opt"><input id="useFallback" type="checkbox" autocomplete="off"> Fallback color on Stop <input id="fallbackColor" type="color" value="#1e2a4a" aria-label="Fallback static color on Stop" disabled></label>
 <span id="activityState" role="status">Built-in effects keep playing while minimized.</span></div>
 <div id="handoff" class="handoff" hidden role="status"><span id="handoffText"></span><button id="dismissHandoff" type="button" aria-label="Dismiss handoff note">×</button></div>
-<footer><span id="info">Simulator only · No device connected</span><button id="calibrate" hidden>Calibrate colors</button><a href="/license" target="_blank">AGPL-3.0</a> <a href="/notices" target="_blank">Credits</a></footer>
+<footer><span id="info" role="status">Simulator only · No device connected</span><button id="calibrate" hidden>Check channel order</button><a href="/license" target="_blank">AGPL-3.0</a> <a href="/notices" target="_blank">Credits</a></footer>
+<dialog id="balanceDialog" aria-labelledby="balanceTitle">
+  <div class="balance-heading"><h2 id="balanceTitle">RGB calibration</h2><button id="balanceClose" aria-label="Cancel calibration"><i data-lucide="x"></i></button></div>
+  <div id="balanceDevice"></div>
+  <p>Watch the keyboard as you adjust. The on-screen preview keeps your original colors.</p>
+  <div class="balance-options">
+    <button id="balanceVivid"><i data-lucide="sparkles"></i>Warm &amp; vivid</button>
+    <button id="balanceCompare" aria-pressed="false">Show original</button>
+  </div>
+  <div id="balanceSliders">
+    <label for="gainR">Red<output id="gainRValue" for="gainR"></output></label>
+    <input type="range" id="gainR" min="0" max="125" value="100">
+    <label for="gainG">Green<output id="gainGValue" for="gainG"></output></label>
+    <input type="range" id="gainG" min="0" max="125" value="100">
+    <label for="gainB">Blue<output id="gainBValue" for="gainB"></output></label>
+    <input type="range" id="gainB" min="0" max="125" value="100">
+    <label for="colorGamma">Color gamma<output id="colorGammaValue" for="colorGamma"></output></label>
+    <input type="range" id="colorGamma" min="100" max="260" step="5" value="100" aria-describedby="gammaHelp">
+    <span id="gammaHelp">Raise gamma for richer colors. Lower it if mixed colors look too intense.</span>
+  </div>
+  <div id="balanceNote" role="status"></div>
+  <div class="balance-actions">
+    <button id="balanceReset">Reset</button><button id="balanceCancel">Cancel</button>
+    <button class="primary" id="balanceSave">Save calibration</button>
+  </div>
+</dialog>
 <dialog id="calibration"><form method="dialog"><button aria-label="Cancel">×</button></form>
 <h2>OMEN color check</h2><p id="question"></p><div id="answers" class="actions">
 <button data-color="0">Red</button><button data-color="1">Green</button><button data-color="2">Blue</button></div>
 <p>Choose the color you see on the physical keyboard. Close to cancel if colors are mixed or changing.</p></dialog>
-</div></main><dialog id="devices"><form method="dialog"><button aria-label="Close">×</button></form><h2>Connect keyboard</h2><p id="message"></p><div id="list"></div><p>Scans native USB HID keyboards for <strong>HP OMEN</strong>, <strong>Lenovo Legion / LOQ / IdeaPad</strong>, <strong>ASUS ROG / TUF</strong>, <strong>MSI Mystic Light / SteelSeries</strong>, <strong>Acer Predator / Nitro</strong>, <strong>Dell Alienware / G-Series</strong>, <strong>Razer Blade</strong>, <strong>TongFang / XMG / Gigabyte (ITE 8291r3)</strong>, <strong>Windows Dynamic Lighting (HID LampArray)</strong>, plus local <strong>OpenRGB</strong> devices. Close conflicting vendor apps if effects are overwritten.</p><button id="scan">Scan again</button></dialog>
+</div></main><dialog id="devices"><form method="dialog"><button aria-label="Close">×</button></form><h2>Connect keyboard</h2><p id="message" role="status"></p><div id="list"></div>
+<details class="device-help"><summary>Supported keyboards and setup</summary>
+<p>PrismFlow checks for HP OMEN, Lenovo Legion, LOQ and IdeaPad, ASUS ROG and TUF, MSI, Acer Predator and Nitro, Alienware, Razer Blade, ITE 8291 and Windows Dynamic Lighting keyboards.</p>
+<p>For OpenRGB, start its SDK server on port 6742. If another app overrides the colors, stop its lighting effect and scan again.</p></details>
+<button id="scan"><i data-lucide="refresh-cw"></i>Scan again</button></dialog>
 <dialog id="crop"><form method="dialog"><button aria-label="Close">×</button></form><h2>Map the keyboard</h2><p id="step"></p><canvas id="corners"></canvas><video muted playsinline loop hidden></video><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Video position"><div class="actions"><button id="clear">Start over</button><button class="primary" id="use" disabled>Preview video</button></div></dialog>
+<dialog id="templateDialog" aria-labelledby="templateDialogTitle">
+  <form id="templateForm">
+    <h2 id="templateDialogTitle">Save template</h2>
+    <p id="templateInfo"></p>
+    <label id="templateField">Template name<input id="templateName" type="text" maxlength="32" placeholder="e.g. Citrus frost" autocomplete="off"></label>
+    <div id="templateError" role="alert"></div>
+    <div class="actions">
+      <button type="button" id="templateDelete" hidden>Delete…</button>
+      <button type="button" id="templateCancel">Cancel</button>
+      <button class="primary" id="templateSubmit">Save</button>
+    </div>
+  </form>
+</dialog>
 </body></html>
 
 

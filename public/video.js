@@ -33,9 +33,26 @@ canvas.onclick=e=>{
 $('clear').onclick=()=>{points=[];redraw()}
 $('seek').oninput=()=>{video.currentTime=video.duration*$('seek').value/1000}
 video.onseeked=()=>{if($('crop').open)redraw()}
+export function releaseVideo(){
+  const url=video.getAttribute('src')
+  video.onloadeddata=video.onerror=null
+  if(url){
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    URL.revokeObjectURL(url)
+  }
+  frame=transform=null
+  stamp=-1
+  points=[]
+  canvas.width=canvas.height=buffer.width=buffer.height=0
+}
 export function importVideo(file,onReady){
-  if(video.src)URL.revokeObjectURL(video.src)
-  video.onerror=()=>{$('info').textContent='This video could not be decoded. Try an H.264 MP4 or WebM.'}
+  releaseVideo()
+  video.onerror=()=>{
+    releaseVideo()
+    $('info').textContent='This video could not be decoded. Try an H.264 MP4 or WebM.'
+  }
   video.onloadeddata=()=>{
     points=[];stamp=-1
     canvas.width=700
@@ -46,6 +63,10 @@ export function importVideo(file,onReady){
     $('crop').showModal()
     redraw()
   }
+  $('crop').onclose=()=>{
+    canvas.width=canvas.height=0
+    if(!transform)releaseVideo()
+  }
   $('use').onclick=()=>{
     transform=PerspT([0,0,1,0,1,1,0,1],points.flat())
     $('crop').close()
@@ -54,6 +75,7 @@ export function importVideo(file,onReady){
   video.src=URL.createObjectURL(file)
 }
 export function videoColor(x,y,span){
+  if(!transform||!video.videoWidth||!buffer.width)return [0,0,0]
   if(stamp!==video.currentTime){
     stamp=video.currentTime
     reader.drawImage(video,0,0,buffer.width,buffer.height)

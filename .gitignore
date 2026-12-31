@@ -4,5 +4,7 @@ PrismFlow.exe
 *.log
 *.mp4
 *.png
+!public/prismflow.png
+!public/brand.png
 review-local.jpg
 .env
